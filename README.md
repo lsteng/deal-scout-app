@@ -1,0 +1,98 @@
+# 賣場優惠情報
+
+「賣場優惠情報」是一款專為台灣 Costco 好市多與大賣場消費者打造的 Android 應用程式，整理來自 `daybuy.tw` 的賣場優惠目擊情報與好市多特惠商品，集中呈現商品照片、價格、折抵金額、規格說明與優惠期限，協助使用者快速掌握未過期特價、收藏心儀商品並設定到期提醒。
+
+- **Package ID（Application ID）**：`com.aistudio.dealscout.kvrpmw`
+
+---
+
+## 主要功能
+
+- **Costco／大賣場優惠情報整理**
+  - 鎖定 `daybuy.tw` 賣場優惠目擊情報與好市多優惠專區，解析商品圖片、商品名稱、特價／原價／現折金額、商品貨號、目擊分店與優惠期間。
+  - 支援三層瀏覽體驗：優惠情報總覽 → 單篇情報與「優惠商品清單圖文」 → 點入商品連結解析該商品獨立頁面的多型態圖文內容（標題、圖片、段落、條列、規格表、引用區塊）。
+  - 內建「網頁擷取」瀏覽器，遇到網站動態載入或驗證時，可於頁面載入完成後一鍵擷取商品資料。
+- **篩選、搜尋與排序**
+  - 提供「未過期／已過期／全部」狀態切換與視覺標示（優惠中、即將到期、已過期），快速區分有效與歷史特價。
+  - 支援依資料來源（賣場目擊情報、好市多優惠、自訂目擊筆記）篩選、關鍵字搜尋（商品名稱、貨號、分店、說明）及多維度排序（最新情報、即將到期優先、折抵金額最高、特價由低到高）。
+- **收藏、採買備註與到期提醒**
+  - 一鍵收藏優惠商品至專屬清單，並為每件商品填寫個人採買備註（如購買數量、預計前往分店）。
+  - 內建本地推播到期提醒（支援截止前 1 天、前 3 天、明天上午 09:00、1 小時後與立即測試通知），點擊通知可直接開啟該優惠商品詳情。
+- **匯入網址與手動新增**
+  - 支援直接貼上 `daybuy.tw` 文章網址自動解析匯入。
+  - 支援手動建立賣場目擊筆記，並可透過 Android 系統 Photo Picker 選取相簿照片或輸入圖片網址，隨時補充現場商品圖文清單。
+
+---
+
+## 技術架構
+
+- **平台與語言**：Android（Kotlin、Jetpack Compose、Material Design 3）
+- **架構模式**：MVVM（`ViewModel` + `StateFlow`）與 Repository 分層架構
+- **介面與導航**：Jetpack Compose、Navigation Compose（支援手機底部導覽列與平板側邊 `NavigationRail` 自適應排版）
+- **本地資料庫**：Room Database（透過 KSP 編譯產生，離線保存優惠情報、商品清單、收藏與提醒狀態）
+- **網路與網頁解析**：OkHttp、Jsoup、內建 `WebView` DOM 擷取腳本、Coil（非同步圖片載入）
+- **提醒通知**：Android `AlarmManager`、`BroadcastReceiver` 與系統通知頻道（支援 Android 13+ `POST_NOTIFICATIONS` 權限流程）
+- **AI 整合支援**：專案已保留 Gemini API 整合能力與 Secrets Gradle Plugin 組態，可依需求串接 Gemini API 擴充智慧摘要或分析功能
+
+---
+
+## 開發與建置方式
+
+### 環境需求
+
+- JDK 11 以上
+- Android SDK（`compileSdk 36`、`targetSdk 36`、`minSdk 24`）
+- Android Studio（建議使用最新穩定版）或支援 Gradle Wrapper 的命令列環境
+
+### 建置與測試指令
+
+```bash
+# 編譯 Debug APK
+./gradlew :app:assembleDebug
+
+# 執行本機 JVM 與 Robolectric 單元測試
+./gradlew :app:testDebugUnitTest
+
+# 編譯 Release App Bundle（.aab，需配置簽章環境變數）
+./gradlew :app:bundleRelease
+```
+
+---
+
+## Secrets 設定說明
+
+本專案採用 Secrets Gradle Plugin，以 `.env.example` 作為預設範本，並讀取 `.env` 或平台 Secrets 設定，**請勿將任何實際 API 金鑰或機密資訊提交至版本控制系統**。
+
+1. **金鑰名稱**：`GEMINI_API_KEY`
+2. **`.env.example` 用法**：
+   - 專案根目錄提供 `.env.example` 作為環境變數範本，內含已註解的 `GEMINI_API_KEY` 欄位說明。
+   - 若啟用 Gemini API 功能，請取消註解 `.env.example` 中的 `GEMINI_API_KEY` 項目（僅保留佔位說明，切勿填入真實金鑰值）。
+   - **雲端／AI Studio 環境**：請至 AI Studio 的 **Secrets 面板** 新增名為 `GEMINI_API_KEY` 的機密項目，系統將於建置與執行時自動注入。
+   - **本機開發環境**：請在專案根目錄建立未納入 Git 追蹤的 `.env` 檔案（已被 `.gitignore` 忽略），並於其中設定 `GEMINI_API_KEY` 變數，Gradle 建置時會透過 `BuildConfig` 注入，切勿將真實金鑰寫死於程式碼或 `README.md` 中。
+
+---
+
+## 應用程式識別資訊
+
+- **App 名稱**：賣場優惠情報
+- **Package ID（`applicationId`）**：`com.aistudio.dealscout.kvrpmw`
+
+---
+
+## Google Play Internal Testing（內部測試）說明
+
+若要將本應用程式上架至 Google Play 進行內部測試，可參考以下流程：
+
+1. **建立應用程式**：於 Google Play Console 建立新應用程式，並確認套件名稱對應 `com.aistudio.dealscout.kvrpmw`。
+2. **建置簽章後的 `.aab` 檔案**：透過 AI Studio 匯出／發布流程，或於安全環境設定簽章環境變數（`KEYSTORE_PATH`、`STORE_PASSWORD`、`KEY_PASSWORD`）後執行 `./gradlew :app:bundleRelease` 產出 Android App Bundle（`.aab`）。
+3. **建立內部測試版本**：於 Play Console 前往「測試 ＞ 內部測試」，建立新版本並上傳 `.aab`（每次更新版本需遞增 `versionCode`）。
+4. **設定測試人員名單**：新增測試人員的 Google 帳號電子郵件清單，並複製內部測試加入連結分享給測試人員。
+5. **安裝與驗證**：測試人員點選加入連結接受邀請後，即可透過 Google Play 商店下載並安裝內部測試版本。
+
+---
+
+## 資料來源與免責聲明
+
+- 本應用程式所整理之賣場目擊情報與優惠商品資訊主要源自 `daybuy.tw` 公開網頁與使用者自行建立／匯入之筆記內容。
+- 本應用程式為獨立開發之工具，與 Costco 好市多及 `daybuy.tw` 均無任何官方從屬、授權或合作關係。
+- 所有商品價格、折扣金額、庫存狀況、限購規定與優惠起訖日期，**一律以各賣場現場標示、Costco 官方公告及原資料來源網站最新公告為準**；實際售價與活動可能隨時異動，本應用程式不對資訊之即時性、完整性或交易結果負任何擔保責任。
