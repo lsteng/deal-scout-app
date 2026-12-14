@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -32,6 +33,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -70,12 +75,24 @@ fun DealCard(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenReminder: () -> Unit,
+    onPhotoClick: ((images: List<String>, initialIndex: Int, title: String) -> Unit)? = null,
+    onPhotoUnavailable: ((message: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val semantic = LocalDealSemanticColors.current
     val status = deal.expiryStatus()
     val isExpired = status == ExpiryStatus.EXPIRED
     val daysRemaining = deal.daysRemaining()
+    val hasRealPhoto = !deal.imageUrl.isNullOrBlank()
+    val gallery = remember(deal.imageUrl, deal.galleryUrls) { deal.galleryList }
+    var photoLoadState by remember(deal.imageUrl) {
+        mutableStateOf(
+            if (hasRealPhoto) ViewerImageLoadState.LOADING else ViewerImageLoadState.FAILED
+        )
+    }
+    val zoomPhotoLabel = stringResource(R.string.action_zoom_photo)
+    val loadFailedMessage = stringResource(R.string.viewer_image_load_failed)
+    val loadingMessage = stringResource(R.string.viewer_image_loading)
 
     Card(
         modifier = modifier
@@ -104,15 +121,31 @@ fun DealCard(
         ),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // 1. Product Photo Hero Strip
+            // 1. Product Photo Hero Strip — intercepts taps to open full-screen viewer without opening detail
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9.5f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .testTag("deal_card_photo_${deal.id}")
+                    .clickable(
+                        onClickLabel = zoomPhotoLabel,
+                        onClick = {
+                            when {
+                                hasRealPhoto && photoLoadState == ViewerImageLoadState.SUCCESS && gallery.isNotEmpty() -> {
+                                    onPhotoClick?.invoke(gallery, 0, deal.title)
+                                }
+                                hasRealPhoto && photoLoadState == ViewerImageLoadState.LOADING -> {
+                                    onPhotoUnavailable?.invoke(loadingMessage)
+                                }
+                                else -> {
+                                    onPhotoUnavailable?.invoke(loadFailedMessage)
+                                }
+                            }
+                        },
+                    ),
             ) {
                 val grayscaleMatrix = ColorMatrix().apply { setToSaturation(0.15f) }
-                val hasRealPhoto = !deal.imageUrl.isNullOrBlank()
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(if (hasRealPhoto) deal.imageUrl else R.drawable.img_deal_placeholder)
@@ -123,6 +156,19 @@ fun DealCard(
                     contentDescription = deal.title,
                     contentScale = ContentScale.Crop,
                     colorFilter = if (isExpired) ColorFilter.colorMatrix(grayscaleMatrix) else null,
+                    onLoading = {
+                        if (hasRealPhoto) photoLoadState = ViewerImageLoadState.LOADING
+                    },
+                    onSuccess = {
+                        photoLoadState = if (hasRealPhoto) {
+                            ViewerImageLoadState.SUCCESS
+                        } else {
+                            ViewerImageLoadState.FAILED
+                        }
+                    },
+                    onError = {
+                        photoLoadState = ViewerImageLoadState.FAILED
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .alpha(if (isExpired) 0.65f else 1f),
@@ -216,6 +262,37 @@ fun DealCard(
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
+                    }
+                }
+
+                // Bottom-right Zoom affordance pill when real photo is loaded
+                if (hasRealPhoto && photoLoadState == ViewerImageLoadState.SUCCESS) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.58f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ZoomIn,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            if (gallery.size > 1) {
+                                Text(
+                                    text = "1/${gallery.size}",
+                                    style = CodeTextStyle,
+                                    color = Color.White,
+                                )
+                            }
+                        }
                     }
                 }
             }

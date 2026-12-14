@@ -122,17 +122,22 @@ fun ProductCatalogItemCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            // Product Thumbnail (Tap thumbnail to zoom, tap card body to drill into Level 3)
+            // Product Thumbnail (Tap thumbnail to zoom if loaded, tap card body to drill into Level 3)
+            val hasRealImg = !item.imageUrl.isNullOrBlank()
+            var thumbState by remember(item.imageUrl) {
+                mutableStateOf(
+                    if (hasRealImg) ViewerImageLoadState.LOADING else ViewerImageLoadState.FAILED
+                )
+            }
             Box(
                 modifier = Modifier
                     .size(104.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(enabled = !item.imageUrl.isNullOrBlank()) {
+                    .clickable(enabled = hasRealImg && thumbState == ViewerImageLoadState.SUCCESS) {
                         item.imageUrl?.let { onPreviewImage(it, item.name) }
                     },
             ) {
-                val hasRealImg = !item.imageUrl.isNullOrBlank()
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(if (hasRealImg) item.imageUrl else R.drawable.img_deal_placeholder)
@@ -142,6 +147,11 @@ fun ProductCatalogItemCard(
                     error = painterResource(R.drawable.img_deal_placeholder),
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
+                    onLoading = { if (hasRealImg) thumbState = ViewerImageLoadState.LOADING },
+                    onSuccess = {
+                        thumbState = if (hasRealImg) ViewerImageLoadState.SUCCESS else ViewerImageLoadState.FAILED
+                    },
+                    onError = { thumbState = ViewerImageLoadState.FAILED },
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -158,7 +168,7 @@ fun ProductCatalogItemCard(
                     )
                 }
 
-                if (!item.imageUrl.isNullOrBlank()) {
+                if (hasRealImg && thumbState == ViewerImageLoadState.SUCCESS) {
                     Surface(
                         color = Color.Black.copy(alpha = 0.55f),
                         shape = CircleShape,
@@ -413,55 +423,12 @@ fun FullScreenPhotoDialog(
     caption: String,
     onDismiss: () -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
-                .clickable(onClick = onDismiss),
-        ) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AsyncImage(
-                    model = imageUrl,
-                    contentDescription = caption,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .clip(RoundedCornerShape(16.dp)),
-                )
-                Text(
-                    text = caption,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                )
-            }
-
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-                    .size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "關閉圖片預覽",
-                    tint = Color.White,
-                )
-            }
-        }
-    }
+    FullScreenImageViewerDialog(
+        images = listOf(imageUrl),
+        initialIndex = 0,
+        title = caption,
+        onDismiss = onDismiss,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

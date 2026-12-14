@@ -90,4 +90,14 @@
     <string name="detail_product_list_title">優惠商品清單圖文</string>
     <string name="detail_more_deals_title">更多賣場優惠商品清單</string>
     <string name="action_add_product_item">新增商品</string>
+
+    <!-- Full-Screen Image Viewer -->
+    <string name="action_zoom_photo">放大檢視商品照片</string>
+    <string name="action_close_viewer">關閉圖片檢視器</string>
+    <string name="viewer_hint_single">雙指縮放 · 雙擊放大或還原</string>
+    <string name="viewer_hint_gallery">雙指縮放 · 雙擊放大 · 左右滑動切換</string>
+    <string name="viewer_tap_to_zoom">點擊放大</string>
+    <string name="viewer_image_load_failed">圖片載入失敗，暫時無法放大檢視</string>
+    <string name="viewer_image_loading">圖片載入中，請稍候再試</string>
+    <string name="viewer_retry_load">重新載入</string>
 </resources>

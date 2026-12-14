@@ -50,6 +50,8 @@ fun FavoritesScreen(
     onOpenDeal: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onOpenReminder: (DealEntity) -> Unit,
+    onOpenPhotoViewer: (images: List<String>, initialIndex: Int, title: String) -> Unit,
+    onPhotoUnavailable: (String) -> Unit,
     onGoToFeed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -175,6 +177,8 @@ fun FavoritesScreen(
                         onClick = { onOpenDeal(deal.id) },
                         onToggleFavorite = { onToggleFavorite(deal.id) },
                         onOpenReminder = { onOpenReminder(deal) },
+                        onPhotoClick = onOpenPhotoViewer,
+                        onPhotoUnavailable = onPhotoUnavailable,
                     )
                 }
             }

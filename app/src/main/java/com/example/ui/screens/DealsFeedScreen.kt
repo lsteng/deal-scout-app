@@ -88,6 +88,8 @@ fun DealsFeedScreen(
     onOpenDeal: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onOpenReminder: (DealEntity) -> Unit,
+    onOpenPhotoViewer: (images: List<String>, initialIndex: Int, title: String) -> Unit,
+    onPhotoUnavailable: (String) -> Unit,
     onOpenWebCapture: () -> Unit,
     onOpenAddDeal: () -> Unit,
     modifier: Modifier = Modifier,
@@ -308,6 +310,8 @@ fun DealsFeedScreen(
                         onClick = { onOpenDeal(deal.id) },
                         onToggleFavorite = { onToggleFavorite(deal.id) },
                         onOpenReminder = { onOpenReminder(deal) },
+                        onPhotoClick = onOpenPhotoViewer,
+                        onPhotoUnavailable = onPhotoUnavailable,
                     )
                 }
             }

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Update
+import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +63,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,9 +90,9 @@ import com.example.scraper.sanitizeHttpUrl
 import com.example.ui.components.AddProductItemBottomSheet
 import com.example.ui.components.CategoryPill
 import com.example.ui.components.ExpiryStatusPill
-import com.example.ui.components.FullScreenPhotoDialog
 import com.example.ui.components.ProductCatalogItemCard
 import com.example.ui.components.RelatedDealRowCard
+import com.example.ui.components.ViewerImageLoadState
 import com.example.ui.components.formatReminderShort
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.LocalDealSemanticColors
@@ -128,12 +131,16 @@ fun DealDetailScreen(
     ) -> Unit,
     onRemoveProductItem: (String) -> Unit,
     onDeleteDeal: () -> Unit,
+    onOpenPhotoViewer: (images: List<String>, initialIndex: Int, title: String) -> Unit,
+    onPhotoUnavailable: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val semantic = LocalDealSemanticColors.current
     var showInlineBrowser by remember { mutableStateOf(false) }
     var showAddProductSheet by remember { mutableStateOf(false) }
-    var previewPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val zoomPhotoLabel = stringResource(R.string.action_zoom_photo)
+    val loadFailedMessage = stringResource(R.string.viewer_image_load_failed)
+    val loadingMessage = stringResource(R.string.viewer_image_loading)
 
     LaunchedEffect(deal?.id) {
         if (deal != null && (!deal.detailFetched || deal.productItems.isEmpty())) {
@@ -253,8 +260,12 @@ fun DealDetailScreen(
             contentPadding = PaddingValues(bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Hero Gallery Pager
+            // 1. Hero Gallery Pager (tap any loaded photo to open full-screen zoomable viewer)
             item(key = "detail_gallery", contentType = "gallery") {
+                val pageLoadStates = remember(deal.id, images) {
+                    mutableStateMapOf<Int, ViewerImageLoadState>()
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -272,18 +283,74 @@ fun DealDetailScreen(
                         val pagerState = rememberPagerState(pageCount = { images.size })
                         HorizontalPager(
                             state = pagerState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("detail_hero_pager"),
                         ) { page ->
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(images[page])
-                                    .crossfade(true)
-                                    .build(),
-                                error = painterResource(R.drawable.img_deal_placeholder),
-                                contentDescription = "${deal.title} 照片 ${page + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            val currentState = pageLoadStates[page] ?: ViewerImageLoadState.LOADING
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("detail_hero_photo_$page")
+                                    .clickable(
+                                        onClickLabel = zoomPhotoLabel,
+                                        onClick = {
+                                            when (currentState) {
+                                                ViewerImageLoadState.SUCCESS -> {
+                                                    onOpenPhotoViewer(images, page, deal.title)
+                                                }
+                                                ViewerImageLoadState.LOADING -> {
+                                                    onPhotoUnavailable(loadingMessage)
+                                                }
+                                                ViewerImageLoadState.FAILED -> {
+                                                    onPhotoUnavailable(loadFailedMessage)
+                                                }
+                                            }
+                                        },
+                                    ),
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(images[page])
+                                        .crossfade(true)
+                                        .build(),
+                                    error = painterResource(R.drawable.img_deal_placeholder),
+                                    contentDescription = "${deal.title} 照片 ${page + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    onLoading = { pageLoadStates[page] = ViewerImageLoadState.LOADING },
+                                    onSuccess = { pageLoadStates[page] = ViewerImageLoadState.SUCCESS },
+                                    onError = { pageLoadStates[page] = ViewerImageLoadState.FAILED },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+
+                        if (pageLoadStates[pagerState.currentPage] == ViewerImageLoadState.SUCCESS) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.62f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(12.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ZoomIn,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.viewer_tap_to_zoom),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
                         }
 
                         if (images.size > 1) {
@@ -807,10 +874,12 @@ fun DealDetailScreen(
                         if (targetUrl != null) {
                             onOpenProductArticle(targetUrl, clicked.name)
                         } else if (!clicked.imageUrl.isNullOrBlank()) {
-                            previewPhoto = clicked.imageUrl to clicked.name
+                            onOpenPhotoViewer(listOf(clicked.imageUrl), 0, clicked.name)
                         }
                     },
-                    onPreviewImage = { url, caption -> previewPhoto = url to caption },
+                    onPreviewImage = { url, caption ->
+                        onOpenPhotoViewer(listOf(url), 0, caption)
+                    },
                     onRemove = { onRemoveProductItem(productItem.id) },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
@@ -919,14 +988,6 @@ fun DealDetailScreen(
                 }
             }
         }
-    }
-
-    previewPhoto?.let { (url, caption) ->
-        FullScreenPhotoDialog(
-            imageUrl = url,
-            caption = caption,
-            onDismiss = { previewPhoto = null },
-        )
     }
 
     if (showAddProductSheet) {

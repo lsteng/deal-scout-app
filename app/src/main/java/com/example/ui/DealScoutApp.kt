@@ -33,12 +33,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -51,6 +53,8 @@ import android.net.Uri
 import com.example.R
 import com.example.data.DealEntity
 import com.example.ui.components.AddDealBottomSheet
+import com.example.ui.components.FullScreenImageViewerDialog
+import com.example.ui.components.ImageViewerRequest
 import com.example.ui.components.ReminderBottomSheet
 import com.example.ui.screens.DealDetailScreen
 import com.example.ui.screens.DealsFeedScreen
@@ -106,9 +110,28 @@ fun DealScoutApp(
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     var reminderTargetDeal by remember { mutableStateOf<DealEntity?>(null) }
     var showAddDealSheet by remember { mutableStateOf(false) }
+    var imageViewerRequest by remember { mutableStateOf<ImageViewerRequest?>(null) }
+
+    val openPhotoViewer: (List<String>, Int, String) -> Unit = { images, initialIndex, title ->
+        val cleanImages = images.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanImages.isNotEmpty()) {
+            imageViewerRequest = ImageViewerRequest(
+                images = cleanImages,
+                initialIndex = initialIndex.coerceIn(0, cleanImages.lastIndex),
+                title = title,
+            )
+        }
+    }
+    val showPhotoUnavailableMessage: (String) -> Unit = { message ->
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { message ->
@@ -228,6 +251,8 @@ fun DealScoutApp(
                             onOpenDeal = { dealId -> navController.navigate("detail/$dealId") },
                             onToggleFavorite = viewModel::toggleFavorite,
                             onOpenReminder = { deal -> reminderTargetDeal = deal },
+                            onOpenPhotoViewer = openPhotoViewer,
+                            onPhotoUnavailable = showPhotoUnavailableMessage,
                             onOpenWebCapture = { navigateTopLevel(ROUTE_BROWSER) },
                             onOpenAddDeal = { showAddDealSheet = true },
                         )
@@ -240,6 +265,8 @@ fun DealScoutApp(
                             onOpenDeal = { dealId -> navController.navigate("detail/$dealId") },
                             onToggleFavorite = viewModel::toggleFavorite,
                             onOpenReminder = { deal -> reminderTargetDeal = deal },
+                            onOpenPhotoViewer = openPhotoViewer,
+                            onPhotoUnavailable = showPhotoUnavailableMessage,
                             onGoToFeed = { navigateTopLevel(ROUTE_DEALS) },
                         )
                     }
@@ -298,6 +325,8 @@ fun DealScoutApp(
                                 viewModel.removeProductItem(dealId, itemId)
                             },
                             onDeleteDeal = { viewModel.deleteDeal(dealId) },
+                            onOpenPhotoViewer = openPhotoViewer,
+                            onPhotoUnavailable = showPhotoUnavailableMessage,
                         )
                     }
 
@@ -373,6 +402,15 @@ fun DealScoutApp(
                     category = category,
                 )
             },
+        )
+    }
+
+    imageViewerRequest?.let { request ->
+        FullScreenImageViewerDialog(
+            images = request.images,
+            initialIndex = request.initialIndex,
+            title = request.title,
+            onDismiss = { imageViewerRequest = null },
         )
     }
 }
