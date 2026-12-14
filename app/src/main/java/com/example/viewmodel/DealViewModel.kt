@@ -9,6 +9,7 @@ import com.example.data.DealCategory
 import com.example.data.DealEntity
 import com.example.data.DealRepository
 import com.example.data.currentTaiwanEpochDay
+import com.example.scraper.DayBuyProductParser
 import com.example.scraper.ParsedProductPage
 import com.example.scraper.ProductPageLoadState
 import com.example.scraper.ScrapeResult
@@ -48,6 +49,8 @@ enum class DealSortOrder(val label: String) {
 data class SyncState(
     val isRefreshing: Boolean = false,
     val isImportingUrl: Boolean = false,
+    val progressText: String? = null,
+    val progressFraction: Float? = null,
     val lastSyncedAtMillis: Long? = null,
     val statusMessage: String? = null,
     val needsBrowserFallback: Boolean = false,
@@ -101,11 +104,19 @@ class DealViewModel(
         syncStateFlow,
     ) { allDeals, criteria, syncState ->
         val today = currentTaiwanEpochDay()
-        val activeTotal = allDeals.count { !it.isExpired(today) }
-        val expiredTotal = allDeals.size - activeTotal
+
+        // Home feed shows single-product items & manual deals (never legacy roundup article cards)
+        val productFeedDeals = allDeals.filter { deal ->
+            deal.categoryEnum == DealCategory.MANUAL ||
+                (deal.isProduct &&
+                    deal.hasVisualOrPriceData() &&
+                    !DayBuyProductParser.isRoundupArticleTitle(deal.title))
+        }
+        val activeTotal = productFeedDeals.count { !it.isExpired(today) }
+        val expiredTotal = productFeedDeals.size - activeTotal
 
         val query = criteria.searchQuery.trim()
-        val filteredDeals = allDeals
+        val filteredDeals = productFeedDeals
             .filter { deal ->
                 when (criteria.expiryFilter) {
                     ExpiryFilter.ACTIVE -> !deal.isExpired(today)
@@ -153,14 +164,14 @@ class DealViewModel(
             )
 
         DealUiState(
-            allDealsCount = allDeals.size,
+            allDealsCount = productFeedDeals.size,
             activeCount = activeTotal,
             expiredCount = expiredTotal,
             favoriteCount = allFavorites.size,
             activeFavoriteCount = activeFavCount,
             expiredFavoriteCount = expiredFavCount,
             scheduledReminderCount = scheduledCount,
-            allDeals = allDeals,
+            allDeals = productFeedDeals,
             filteredDeals = filteredDeals,
             filteredFavorites = filteredFavorites,
             expiryFilter = criteria.expiryFilter,
@@ -206,26 +217,45 @@ class DealViewModel(
         if (syncStateFlow.value.isRefreshing) return
         viewModelScope.launch {
             syncStateFlow.update {
-                it.copy(isRefreshing = true, statusMessage = null)
+                it.copy(
+                    isRefreshing = true,
+                    progressText = "正在連線 daybuy.tw 取得最新商品…",
+                    progressFraction = null,
+                    statusMessage = null,
+                )
             }
-            when (val result = repository.syncFromDayBuy()) {
+            val result = repository.syncFromDayBuy(
+                onProgress = { progress ->
+                    syncStateFlow.update {
+                        it.copy(
+                            progressText = progress.stage,
+                            progressFraction = progress.fraction,
+                        )
+                    }
+                }
+            )
+            when (result) {
                 is ScrapeResult.Success -> {
                     syncStateFlow.update {
                         it.copy(
                             isRefreshing = false,
+                            progressText = null,
+                            progressFraction = null,
                             lastSyncedAtMillis = System.currentTimeMillis(),
-                            statusMessage = "已更新 ${result.deals.size} 筆情報（${result.sourceSummary}）",
+                            statusMessage = "已更新 ${result.deals.size} 件商品（${result.sourceSummary}）",
                             needsBrowserFallback = false,
                         )
                     }
                     if (!silentIfEmpty) {
-                        _events.tryEmit("已從 daybuy.tw 更新 ${result.deals.size} 筆優惠情報")
+                        _events.tryEmit("已從 daybuy.tw 更新 ${result.deals.size} 件優惠商品")
                     }
                 }
                 is ScrapeResult.BlockedOrDynamic -> {
                     syncStateFlow.update {
                         it.copy(
                             isRefreshing = false,
+                            progressText = null,
+                            progressFraction = null,
                             statusMessage = result.message,
                             needsBrowserFallback = true,
                         )
@@ -235,6 +265,8 @@ class DealViewModel(
                     syncStateFlow.update {
                         it.copy(
                             isRefreshing = false,
+                            progressText = null,
+                            progressFraction = null,
                             statusMessage = result.message,
                             needsBrowserFallback = true,
                         )
@@ -459,7 +491,11 @@ class DealViewModel(
         today: Long,
     ): List<DealEntity> {
         return when (sortOrder) {
-            DealSortOrder.NEWEST -> deals.sortedByDescending { it.publishedAtMillis }
+            DealSortOrder.NEWEST -> deals.sortedWith(
+                compareByDescending<DealEntity> { it.publishedAtMillis / 60_000L }
+                    .thenByDescending { !it.imageUrl.isNullOrBlank() && (it.salePrice != null || it.originalPrice != null) }
+                    .thenByDescending { it.publishedAtMillis }
+            )
             DealSortOrder.EXPIRING_SOON -> deals.sortedWith(
                 compareBy<DealEntity> { it.isExpired(today) }
                     .thenBy { it.endDateEpochDay ?: Long.MAX_VALUE }
@@ -470,7 +506,7 @@ class DealViewModel(
                     .thenByDescending { it.publishedAtMillis }
             )
             DealSortOrder.LOWEST_PRICE -> deals.sortedWith(
-                compareBy<DealEntity> { it.salePrice ?: Int.MAX_VALUE }
+                compareBy<DealEntity> { it.salePrice ?: it.originalPrice ?: Int.MAX_VALUE }
                     .thenByDescending { it.publishedAtMillis }
             )
         }

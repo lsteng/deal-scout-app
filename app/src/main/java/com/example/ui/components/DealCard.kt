@@ -112,12 +112,13 @@ fun DealCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 val grayscaleMatrix = ColorMatrix().apply { setToSaturation(0.15f) }
+                val hasRealPhoto = !deal.imageUrl.isNullOrBlank()
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(deal.imageUrl ?: R.drawable.img_deal_placeholder)
+                        .data(if (hasRealPhoto) deal.imageUrl else R.drawable.img_deal_placeholder)
                         .crossfade(true)
                         .build(),
-                    placeholder = painterResource(R.drawable.img_deal_placeholder),
+                    placeholder = if (hasRealPhoto) null else painterResource(R.drawable.img_deal_placeholder),
                     error = painterResource(R.drawable.img_deal_placeholder),
                     contentDescription = deal.title,
                     contentScale = ContentScale.Crop,
@@ -255,44 +256,95 @@ fun DealCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        if (deal.salePrice != null) {
-                            Text(
-                                text = "NT$${formatNumber(deal.salePrice)}",
-                                style = PriceTextStyleCard,
-                                color = if (isExpired) {
-                                    semantic.expiredBadge
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                            )
-                        } else if (deal.priceText.isNotBlank()) {
-                            Text(
-                                text = deal.priceText,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        } else {
-                            Text(
-                                text = "現場特惠價",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                            )
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            when {
+                                deal.salePrice != null -> {
+                                    Text(
+                                        text = "NT$${formatNumber(deal.salePrice)}",
+                                        style = PriceTextStyleCard,
+                                        color = if (isExpired) {
+                                            semantic.expiredBadge
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                    )
+                                    if (deal.originalPrice != null && deal.originalPrice != deal.salePrice) {
+                                        Text(
+                                            text = "原價 $${formatNumber(deal.originalPrice)}",
+                                            style = CodeTextStyle.copy(textDecoration = TextDecoration.LineThrough),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 2.dp),
+                                        )
+                                    }
+                                }
+                                deal.originalPrice != null -> {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.padding(bottom = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = "原價",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "NT$${formatNumber(deal.originalPrice)}",
+                                        style = PriceTextStyleCard,
+                                        color = if (isExpired) {
+                                            semantic.expiredBadge
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        },
+                                    )
+                                }
+                                deal.discountAmount != null -> {
+                                    Text(
+                                        text = "現折 NT$${formatNumber(deal.discountAmount)}",
+                                        style = PriceTextStyleCard,
+                                        color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                deal.priceText.isNotBlank() -> {
+                                    Text(
+                                        text = deal.priceText,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = "價格待確認",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
 
-                        if (deal.originalPrice != null && deal.originalPrice != deal.salePrice) {
-                            Text(
-                                text = "$${formatNumber(deal.originalPrice)}",
-                                style = CodeTextStyle.copy(textDecoration = TextDecoration.LineThrough),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 2.dp),
-                            )
+                        if (!deal.itemCode.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Text(
+                                    text = "貨號 #${deal.itemCode}",
+                                    style = CodeTextStyle,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
 

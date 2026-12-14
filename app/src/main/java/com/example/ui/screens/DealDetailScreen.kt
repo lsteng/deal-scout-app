@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -41,9 +42,11 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -275,7 +279,6 @@ fun DealDetailScreen(
                                     .data(images[page])
                                     .crossfade(true)
                                     .build(),
-                                placeholder = painterResource(R.drawable.img_deal_placeholder),
                                 error = painterResource(R.drawable.img_deal_placeholder),
                                 contentDescription = "${deal.title} 照片 ${page + 1}",
                                 contentScale = ContentScale.Crop,
@@ -344,7 +347,7 @@ fun DealDetailScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
 
-                    // Price card
+                    // 3-Column Price Breakdown Card (售價/特價 | 原價 | 現折)
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -356,39 +359,131 @@ fun DealDetailScreen(
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                             },
                         ),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_price_three_col_card"),
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.detail_price_section),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = when {
-                                        deal.salePrice != null -> "NT$${formatNumber(deal.salePrice)}"
-                                        deal.priceText.isNotBlank() -> deal.priceText
-                                        else -> "依賣場現場標示"
-                                    },
-                                    style = PriceTextStyleLarge,
-                                    color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
+                                    text = stringResource(R.string.detail_price_section),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (deal.originalPrice != null && deal.originalPrice != deal.salePrice) {
+                                if (deal.salePrice == null && deal.originalPrice != null) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "僅有原價資訊",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                // Column 1: 特價 / 售價
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.weight(1f),
+                                ) {
                                     Text(
-                                        text = "原價 NT$${formatNumber(deal.originalPrice)}",
-                                        style = CodeTextStyle.copy(textDecoration = TextDecoration.LineThrough),
+                                        text = "特價 / 售價",
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(bottom = 4.dp),
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = deal.salePrice?.let { "NT$${formatNumber(it)}" } ?: "—",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = when {
+                                            deal.salePrice == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            isExpired -> semantic.expiredBadge
+                                            else -> MaterialTheme.colorScheme.primary
+                                        },
+                                    )
+                                }
+
+                                VerticalDivider(
+                                    modifier = Modifier.height(44.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+
+                                // Column 2: 原價
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = "原價",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    val showStrikethrough = deal.salePrice != null &&
+                                        deal.originalPrice != null &&
+                                        deal.originalPrice != deal.salePrice
+                                    Text(
+                                        text = deal.originalPrice?.let { "NT$${formatNumber(it)}" } ?: "—",
+                                        style = if (showStrikethrough) {
+                                            MaterialTheme.typography.titleMedium.copy(
+                                                textDecoration = TextDecoration.LineThrough,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        } else {
+                                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                        },
+                                        color = when {
+                                            deal.originalPrice == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            showStrikethrough -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            isExpired -> semantic.expiredBadge
+                                            else -> MaterialTheme.colorScheme.secondary
+                                        },
+                                    )
+                                }
+
+                                VerticalDivider(
+                                    modifier = Modifier.height(44.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+
+                                // Column 3: 現折
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = "現折",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = deal.discountAmount?.let { "-$${formatNumber(it)}" } ?: "—",
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = when {
+                                            deal.discountAmount == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            isExpired -> semantic.expiredBadge
+                                            else -> semantic.discountTag
+                                        },
                                     )
                                 }
                             }
+
                             if (deal.discountAmount != null) {
                                 val pctText = if (deal.originalPrice != null && deal.originalPrice > 0) {
                                     val pct = (deal.discountAmount * 100) / deal.originalPrice
@@ -396,6 +491,7 @@ fun DealDetailScreen(
                                 } else {
                                     ""
                                 }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                 Surface(
                                     color = if (isExpired) {
                                         semantic.expiredBadgeContainer
@@ -450,6 +546,20 @@ fun DealDetailScreen(
                                     icon = Icons.Outlined.Tag,
                                     label = "商品貨號",
                                     value = "#${deal.itemCode}",
+                                )
+                            }
+                            if (deal.updatedAtText.isNotBlank()) {
+                                DetailMetaRow(
+                                    icon = Icons.Outlined.Update,
+                                    label = "更新時間",
+                                    value = deal.updatedAtText,
+                                )
+                            }
+                            if (deal.sourceArticleTitle.isNotBlank()) {
+                                DetailMetaRow(
+                                    icon = Icons.Outlined.Article,
+                                    label = "來源情報",
+                                    value = deal.sourceArticleTitle,
                                 )
                             }
                         }
@@ -733,49 +843,78 @@ fun DealDetailScreen(
 
             // 6. Footer Actions
             item(key = "detail_footer", contentType = "footer") {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     val safeSourceUrl = sanitizeHttpUrl(deal.sourceUrl)
-                    if (safeSourceUrl != null) {
+                    val safeArticleUrl = sanitizeHttpUrl(deal.sourceArticleUrl)
+                        ?.takeIf { it.trimEnd('/') != safeSourceUrl?.trimEnd('/') }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (safeSourceUrl != null) {
+                            Button(
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeSourceUrl))
+                                    context.startActivity(intent)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("detail_open_source_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.OpenInBrowser,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("開啟商品原網頁")
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeSourceUrl))
+                                onDeleteDeal()
+                                onBack()
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_delete_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = stringResource(R.string.action_delete),
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    if (safeArticleUrl != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeArticleUrl))
                                 context.startActivity(intent)
                             },
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("detail_open_source_button"),
+                                .testTag("detail_open_article_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.OpenInBrowser,
+                                imageVector = Icons.Outlined.Article,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_open_source))
+                            Text("查看來源情報文章")
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            onDeleteDeal()
-                            onBack()
-                        },
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("detail_delete_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = stringResource(R.string.action_delete),
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
                     }
                 }
             }

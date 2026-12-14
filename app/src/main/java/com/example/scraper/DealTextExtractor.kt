@@ -3,6 +3,7 @@ package com.example.scraper
 import com.example.data.DealCategory
 import com.example.data.epochDayToYmdString
 import com.example.data.ymdToEpochDay
+import java.net.URI
 import java.security.MessageDigest
 import java.util.Calendar
 import java.util.TimeZone
@@ -19,6 +20,7 @@ data class ExtractedDealMetadata(
     val endDateEpochDay: Long?,
     val dateRangeText: String,
     val isMarkedEnded: Boolean,
+    val updatedAtText: String = "",
 )
 
 object DealTextExtractor {
@@ -46,24 +48,35 @@ object DealTextExtractor {
     private val singleFullDateRegex = Regex(
         """(\d{4})[/.\-年](\d{1,2})[/.\-月](\d{1,2})日?"""
     )
+    private val updatedAtRegex = Regex(
+        """(?:更新時間|更新日期|最後更新|資料更新)\s*[:：]?\s*(\d{4}[/\-年]\d{1,2}[/\-月]\d{1,2}日?(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?)"""
+    )
 
-    private val salePriceRegex = Regex(
-        """(?:特價|優惠價|折後價?|現場價|賣場價|出清價|只要|破盤價|促銷價)\s*[:：]?\s*(?:NT\$?|NTD|\$|新台幣)?\s*([1-9]\d{0,2}(?:,\d{3})*|\d{2,6})\s*元?"""
-    )
+    // Matches 原價: 4999 元, 原價：4,999元, 定價 $599, 原價格: 4999, etc. (never matching dates like 2026/03/09)
     private val originalPriceRegex = Regex(
-        """(?:原價|定價|市價|平常價)\s*[:：]?\s*(?:NT\$?|NTD|\$|新台幣)?\s*([1-9]\d{0,2}(?:,\d{3})*|\d{2,6})\s*元?"""
+        """(?:原價格?|定價|市價|平常價|參考價格?)\s*[:：]?\s*(?:NT\$?|NTD|\$|新台幣)?\s*([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{1,5})(?!\d|[/.\-年:])\s*元?"""
     )
+
+    // Matches 特價/優惠價/售價/價格 (explicitly excluding 原價/定價/市價/平常價/參考價/歷史價格 and date strings like 2026/03/09)
+    private val salePriceRegex = Regex(
+        """(?:特價|優惠價|折後價?|現場價|賣場價|出清價|只要|破盤價|促銷價|會員價|售價|(?<![原定市平參歷史])價格)\s*[:：]?\s*(?:NT\$?|NTD|\$|新台幣)?\s*([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{1,5})(?!\d|[/.\-年:])\s*元?"""
+    )
+
     private val discountRegex = Regex(
-        """(?:現折|現省|折價|折扣|省下?|減價|折抵|折)\s*[:：]?\s*(?:NT\$?|\$)?\s*([1-9]\d{0,2}(?:,\d{3})*|\d{2,5})\s*元?"""
+        """(?:現折|現省|折價|折扣|省下?|減價|折抵|便宜)\s*[:：]?\s*(?:NT\$?|\$)?\s*([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{1,4})(?!\d|[/.\-年:])\s*元?"""
     )
     private val minusDiscountRegex = Regex(
-        """-\s*(?:NT\$?|\$)\s*([1-9]\d{0,2}(?:,\d{3})*|\d{2,5})"""
+        """-\s*(?:NT\$?|\$)\s*([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{1,4})(?!\d|[/.\-年:])"""
     )
     private val genericDollarRegex = Regex(
-        """(?:NT\$?|NTD|\$)\s*([1-9]\d{0,2}(?:,\d{3})*|\d{2,6})|([1-9]\d{0,2}(?:,\d{3})*|\d{2,6})\s*元"""
+        """(?:NT\$?|NTD|\$)\s*([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{1,5})(?!\d|[/.\-年:])|([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{1,5})(?!\d|[/.\-年:])\s*元"""
     )
     private val itemCodeRegex = Regex(
-        """(?:#|貨號\s*[:：]?\s*|品號\s*[:：]?\s*|編號\s*[:：]?\s*)(\d{5,8})"""
+        """(?:#(\d{5,8})|(?:商品)?(?:貨號|品號|編號)\s*[:：]?\s*#?(\d{4,8}))"""
+    )
+    private val dayBuyCostcoPostIdRegex = Regex(
+        """^https?://(?:www\.|m\.)?daybuy\.tw/costco/(\d+)(?:/[^?#]*)?/?(?:\?.*|#.*)?$""",
+        RegexOption.IGNORE_CASE,
     )
 
     fun extract(
@@ -80,12 +93,14 @@ object DealTextExtractor {
         val currentYear = cal.get(Calendar.YEAR)
 
         // 1. Prices & Discount
-        var salePrice = parseIntFromMatch(salePriceRegex.find(combined), 1)
         var originalPrice = parseIntFromMatch(originalPriceRegex.find(combined), 1)
+        var salePrice = parseIntFromMatch(salePriceRegex.find(combined), 1)
         var discountAmount = parseIntFromMatch(discountRegex.find(combined), 1)
             ?: parseIntFromMatch(minusDiscountRegex.find(combined), 1)
 
-        if (salePrice == null) {
+        // Only scan generic "$XXX" / "XXX元" when NEITHER salePrice NOR originalPrice was explicitly labeled.
+        // This guarantees a product page with only "原價: 4999 元" never gets a fabricated salePrice.
+        if (salePrice == null && originalPrice == null) {
             val genericPrices = genericDollarRegex.findAll(combined)
                 .mapNotNull { match ->
                     val raw = match.groupValues[1].ifBlank { match.groupValues[2] }
@@ -96,8 +111,8 @@ object DealTextExtractor {
                 .toList()
 
             if (genericPrices.isNotEmpty()) {
-                val filtered = genericPrices.filter { it != discountAmount && it != originalPrice }
-                if (filtered.size >= 2 && originalPrice == null) {
+                val filtered = genericPrices.filter { it != discountAmount }
+                if (filtered.size >= 2) {
                     val sorted = filtered.sorted()
                     salePrice = sorted.first()
                     originalPrice = sorted.last()
@@ -107,7 +122,7 @@ object DealTextExtractor {
             }
         }
 
-        // Cross-derive missing price field if two are present
+        // Cross-derive missing price field only when two legitimate fields exist
         if (salePrice != null && originalPrice != null && discountAmount == null && originalPrice > salePrice) {
             discountAmount = originalPrice - salePrice
         } else if (originalPrice != null && discountAmount != null && salePrice == null && originalPrice > discountAmount) {
@@ -116,18 +131,11 @@ object DealTextExtractor {
             originalPrice = salePrice + discountAmount
         }
 
-        val priceText = buildString {
-            if (salePrice != null) append("NT$${"%,d".format(salePrice)}")
-            if (discountAmount != null) {
-                if (isNotEmpty()) append(" ")
-                append("現折$${"%,d".format(discountAmount)}")
-            }
-            if (isEmpty() && originalPrice != null) {
-                append("NT$${"%,d".format(originalPrice)}")
-            }
-        }
+        val priceText = buildPriceText(salePrice, originalPrice, discountAmount)
 
-        // 2. Dates & Expiry
+        // 2. Dates, Expiry & Updated Time
+        val updatedAtText = updatedAtRegex.find(combined)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+
         var startDay: Long? = null
         var endDay: Long? = null
         var dateRangeText = ""
@@ -209,7 +217,10 @@ object DealTextExtractor {
             combined.contains("活動已結束")
 
         // 3. Item Code
-        val itemCode = itemCodeRegex.find(combined)?.groupValues?.getOrNull(1)
+        val codeMatch = itemCodeRegex.find(combined)
+        val itemCode = codeMatch?.let { m ->
+            m.groupValues[1].ifBlank { m.groupValues[2] }.takeIf { it.isNotBlank() }
+        }
 
         // 4. Store Name
         val matchedStore = taiwanStores.firstOrNull { combined.contains(it) }
@@ -238,7 +249,52 @@ object DealTextExtractor {
             endDateEpochDay = endDay,
             dateRangeText = dateRangeText,
             isMarkedEnded = isMarkedEnded,
+            updatedAtText = updatedAtText,
         )
+    }
+
+    fun buildPriceText(salePrice: Int?, originalPrice: Int?, discountAmount: Int?): String {
+        return buildString {
+            if (salePrice != null) append("NT$${"%,d".format(salePrice)}")
+            if (discountAmount != null) {
+                if (isNotEmpty()) append(" ")
+                append("現折$${"%,d".format(discountAmount)}")
+            }
+            if (isEmpty() && originalPrice != null) {
+                append("原價 NT$${"%,d".format(originalPrice)}")
+            }
+        }
+    }
+
+    fun extractItemCode(text: String): String? {
+        val m = itemCodeRegex.find(text) ?: return null
+        return m.groupValues[1].ifBlank { m.groupValues[2] }.takeIf { it.isNotBlank() }
+    }
+
+    fun extractDayBuyCostcoPostId(url: String): String? {
+        return dayBuyCostcoPostIdRegex.find(url.trim())?.groupValues?.getOrNull(1)
+    }
+
+    fun normalizeDayBuyUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return try {
+            val uri = URI(trimmed)
+            val scheme = (uri.scheme ?: "https").lowercase()
+            val host = (uri.host ?: "").lowercase()
+            val path = (uri.path ?: "").trimEnd('/')
+            if (host.isBlank()) trimmed.trimEnd('/')
+            else "$scheme://$host$path/"
+        } catch (_: Exception) {
+            trimmed.substringBefore('#').substringBefore('?').trimEnd('/') + "/"
+        }
+    }
+
+    fun canonicalProductId(itemCode: String?, productUrl: String): String {
+        val cleanCode = itemCode?.trim()?.takeIf { it.length >= 4 }
+        if (cleanCode != null) return "product_code_$cleanCode"
+        val postId = extractDayBuyCostcoPostId(productUrl)
+        if (postId != null) return "product_daybuy_$postId"
+        return "product_${stableIdFromKey(normalizeDayBuyUrl(productUrl))}"
     }
 
     private fun classifyCategory(

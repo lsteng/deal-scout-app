@@ -71,6 +71,7 @@ data class ParsedProductPage(
     val startDateEpochDay: Long? = null,
     val endDateEpochDay: Long? = null,
     val isMarkedEnded: Boolean = false,
+    val updatedAtText: String = "",
     val blocks: List<ArticleBlock> = emptyList(),
 ) {
     fun toBookmarkDealEntity(): DealEntity {
@@ -85,7 +86,7 @@ data class ParsedProductPage(
         }.distinct()
 
         return DealEntity(
-            id = DealTextExtractor.stableIdFromKey(url.ifBlank { title }),
+            id = DealTextExtractor.canonicalProductId(itemCode, url.ifBlank { title }),
             title = title,
             description = summaryDesc,
             imageUrl = gallery.firstOrNull(),
@@ -94,7 +95,7 @@ data class ParsedProductPage(
             originalPrice = originalPrice,
             discountAmount = discountAmount,
             priceText = priceText.ifBlank {
-                if (salePrice != null) "NT$${formatNumber(salePrice)}" else ""
+                DealTextExtractor.buildPriceText(salePrice, originalPrice, discountAmount)
             },
             itemCode = itemCode,
             storeName = storeName,
@@ -107,6 +108,9 @@ data class ParsedProductPage(
             publishedAtMillis = System.currentTimeMillis(),
             isFavorite = true,
             detailFetched = true,
+            isProduct = true,
+            updatedAtText = updatedAtText,
+            fetchedAtMillis = System.currentTimeMillis(),
         )
     }
 }

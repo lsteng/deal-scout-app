@@ -113,6 +113,11 @@ data class DealEntity(
     val reminderAtMillis: Long? = null,
     val reminderNote: String? = null,
     val detailFetched: Boolean = false,
+    val isProduct: Boolean = true,
+    val sourceArticleUrl: String = "",
+    val sourceArticleTitle: String = "",
+    val updatedAtText: String = "",
+    val fetchedAtMillis: Long = 0L,
 ) {
     val categoryEnum: DealCategory
         get() = DealCategory.fromKey(category)
@@ -131,6 +136,9 @@ data class DealEntity(
 
     val productItems: List<DealProductItem>
         get() = DealProductItemCodec.decode(itemsJson)
+
+    fun hasVisualOrPriceData(): Boolean =
+        !imageUrl.isNullOrBlank() || salePrice != null || originalPrice != null || discountAmount != null
 
     /**
      * Returns parsed product items if present; otherwise synthesizes visual image+text
@@ -200,9 +208,9 @@ data class DealEntity(
                 "NT$${formatNumber(salePrice)}（現折 $${formatNumber(discountAmount)}）"
             salePrice != null -> "NT$${formatNumber(salePrice)}"
             discountAmount != null -> "現折 NT$${formatNumber(discountAmount)}"
-            originalPrice != null -> "NT$${formatNumber(originalPrice)}"
+            originalPrice != null -> "原價 NT$${formatNumber(originalPrice)}"
             priceText.isNotBlank() -> priceText
-            else -> "依賣場現場標價"
+            else -> "價格待確認"
         }
     }
 }

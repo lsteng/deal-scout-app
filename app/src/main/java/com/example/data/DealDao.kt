@@ -19,6 +19,9 @@ interface DealDao {
     @Query("SELECT * FROM deals WHERE id = :id LIMIT 1")
     fun observeDealById(id: String): Flow<DealEntity?>
 
+    @Query("SELECT * FROM deals ORDER BY publishedAtMillis DESC")
+    suspend fun getAllDealsSnapshot(): List<DealEntity>
+
     @Query("SELECT * FROM deals WHERE id = :id LIMIT 1")
     suspend fun getDealById(id: String): DealEntity?
 
@@ -43,6 +46,34 @@ interface DealDao {
     @Query("DELETE FROM deals WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    @Query(
+        """
+        DELETE FROM deals
+        WHERE isFavorite = 0
+          AND category != 'MANUAL'
+          AND (
+              isProduct = 0
+              OR ((imageUrl IS NULL OR imageUrl = '')
+                  AND salePrice IS NULL
+                  AND originalPrice IS NULL
+                  AND discountAmount IS NULL)
+              OR title LIKE '%現場優惠情報%'
+              OR title LIKE '%優惠情報%'
+              OR title LIKE '%特價情報%'
+              OR title LIKE '%目擊情報%'
+              OR title LIKE '%賣場情報%'
+              OR title LIKE '%優惠整理%'
+              OR title LIKE '%優惠總整理%'
+              OR title LIKE '%特價整理%'
+              OR title LIKE '%本週優惠%'
+              OR title LIKE '%本期優惠%'
+              OR title LIKE '%新商品週報%'
+              OR title LIKE '%商品週報%'
+          )
+        """
+    )
+    suspend fun deleteStaleArticlePlaceholders()
+
     @Transaction
     suspend fun upsertPreservingUserState(incoming: List<DealEntity>) {
         if (incoming.isEmpty()) return
@@ -51,6 +82,7 @@ interface DealDao {
             if (existing == null) {
                 fresh
             } else {
+                val keepFreshDates = fresh.publishedAtMillis >= existing.publishedAtMillis
                 fresh.copy(
                     isFavorite = existing.isFavorite,
                     reminderAtMillis = existing.reminderAtMillis,
@@ -74,11 +106,38 @@ interface DealDao {
                     salePrice = fresh.salePrice ?: existing.salePrice,
                     originalPrice = fresh.originalPrice ?: existing.originalPrice,
                     discountAmount = fresh.discountAmount ?: existing.discountAmount,
+                    priceText = fresh.priceText.ifBlank { existing.priceText },
                     itemCode = fresh.itemCode ?: existing.itemCode,
-                    startDateEpochDay = fresh.startDateEpochDay ?: existing.startDateEpochDay,
-                    endDateEpochDay = fresh.endDateEpochDay ?: existing.endDateEpochDay,
-                    dateRangeText = fresh.dateRangeText.ifBlank { existing.dateRangeText },
+                    startDateEpochDay = if (keepFreshDates) {
+                        fresh.startDateEpochDay ?: existing.startDateEpochDay
+                    } else {
+                        existing.startDateEpochDay ?: fresh.startDateEpochDay
+                    },
+                    endDateEpochDay = if (keepFreshDates) {
+                        fresh.endDateEpochDay ?: existing.endDateEpochDay
+                    } else {
+                        existing.endDateEpochDay ?: fresh.endDateEpochDay
+                    },
+                    dateRangeText = if (keepFreshDates) {
+                        fresh.dateRangeText.ifBlank { existing.dateRangeText }
+                    } else {
+                        existing.dateRangeText.ifBlank { fresh.dateRangeText }
+                    },
+                    publishedAtMillis = maxOf(fresh.publishedAtMillis, existing.publishedAtMillis),
                     detailFetched = fresh.detailFetched || existing.detailFetched,
+                    isProduct = fresh.isProduct || existing.isProduct,
+                    sourceArticleUrl = if (keepFreshDates) {
+                        fresh.sourceArticleUrl.ifBlank { existing.sourceArticleUrl }
+                    } else {
+                        existing.sourceArticleUrl.ifBlank { fresh.sourceArticleUrl }
+                    },
+                    sourceArticleTitle = if (keepFreshDates) {
+                        fresh.sourceArticleTitle.ifBlank { existing.sourceArticleTitle }
+                    } else {
+                        existing.sourceArticleTitle.ifBlank { fresh.sourceArticleTitle }
+                    },
+                    updatedAtText = fresh.updatedAtText.ifBlank { existing.updatedAtText },
+                    fetchedAtMillis = maxOf(fresh.fetchedAtMillis, existing.fetchedAtMillis),
                 )
             }
         }

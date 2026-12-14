@@ -7,6 +7,7 @@ import com.example.scraper.DealTextExtractor
 import com.example.scraper.ParsedProductPage
 import com.example.scraper.ProductPageLoadState
 import com.example.scraper.ScrapeResult
+import com.example.scraper.SyncProgress
 import com.example.scraper.WebViewExtractScript
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -24,10 +25,22 @@ class DealRepository(
 
     fun observeDeal(id: String): Flow<DealEntity?> = dealDao.observeDealById(id)
 
-    suspend fun syncFromDayBuy(): ScrapeResult {
-        val result = scraper.fetchAllDeals()
-        if (result is ScrapeResult.Success) {
+    suspend fun syncFromDayBuy(
+        onProgress: (SyncProgress) -> Unit = {},
+    ): ScrapeResult {
+        val existingCache = dealDao.getAllDealsSnapshot()
+        val result = scraper.fetchAllDeals(
+            existingCache = existingCache,
+            onProgress = onProgress,
+            onBatchReady = { batch ->
+                if (batch.isNotEmpty()) {
+                    dealDao.upsertPreservingUserState(batch)
+                }
+            },
+        )
+        if (result is ScrapeResult.Success && result.deals.isNotEmpty()) {
             dealDao.upsertPreservingUserState(result.deals)
+            dealDao.deleteStaleArticlePlaceholders()
         }
         return result
     }
@@ -41,9 +54,11 @@ class DealRepository(
     }
 
     suspend fun importSingleUrl(url: String): DealEntity? {
-        val deal = scraper.fetchSingleDealUrl(url) ?: return null
-        dealDao.upsertPreservingUserState(listOf(deal))
-        return dealDao.getDealById(deal.id) ?: deal
+        val products = scraper.fetchProductsFromSingleUrl(url)
+        if (products.isEmpty()) return null
+        dealDao.upsertPreservingUserState(products)
+        val first = products.first()
+        return dealDao.getDealById(first.id) ?: first
     }
 
     suspend fun enrichDealIfNeeded(dealId: String, forceRefresh: Boolean = false): Boolean {

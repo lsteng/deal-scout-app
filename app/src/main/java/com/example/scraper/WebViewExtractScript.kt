@@ -90,9 +90,9 @@ object WebViewExtractScript {
               }
             }
             if (items.length === 0) {
-              var h1 = document.querySelector('h1, .entry-title, .post-title');
+              var h1 = document.querySelector('#div_left h1') || document.querySelector('h1') || document.querySelector('.entry-title, .post-title');
               var pageTitle = (h1 ? h1.innerText : document.title || '').trim();
-              var mainEl = document.querySelector('article, main, .entry-content, .post-content') || document.body;
+              var mainEl = document.querySelector('#div_left') || document.querySelector('article, main, .entry-content, .post-content') || document.body;
               if (pageTitle.length >= 4 && mainEl) {
                 var subItems = [];
                 var figs = mainEl.querySelectorAll('figure, tr, .product-card, .product-item, .deal-item, li');
@@ -212,13 +212,18 @@ object WebViewExtractScript {
                         sourceUrl = url,
                         defaultCategory = defaultCategory,
                     )
-                    val id = DealTextExtractor.stableIdFromKey(
-                        if (url.isNotBlank() && url != pageUrl) url else "$pageUrl#$title"
+                    val id = DealTextExtractor.canonicalProductId(
+                        itemCode = meta.itemCode,
+                        productUrl = if (url.isNotBlank() && url != pageUrl) url else "$pageUrl#$title",
                     )
+                    val hasData = images.isNotEmpty() ||
+                        meta.salePrice != null ||
+                        meta.originalPrice != null ||
+                        meta.discountAmount != null
                     add(
                         DealEntity(
                             id = id,
-                            title = title,
+                            title = DayBuyProductParser.cleanTitle(title),
                             description = description.ifBlank { title },
                             imageUrl = images.firstOrNull(),
                             galleryUrls = images.joinToString("\n"),
@@ -236,6 +241,9 @@ object WebViewExtractScript {
                             dateRangeText = meta.dateRangeText,
                             isMarkedEnded = meta.isMarkedEnded,
                             publishedAtMillis = now - i * 1000L,
+                            isProduct = hasData,
+                            updatedAtText = meta.updatedAtText,
+                            fetchedAtMillis = now,
                         )
                     )
                 }

@@ -132,12 +132,13 @@ fun ProductCatalogItemCard(
                         item.imageUrl?.let { onPreviewImage(it, item.name) }
                     },
             ) {
+                val hasRealImg = !item.imageUrl.isNullOrBlank()
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(item.imageUrl ?: R.drawable.img_deal_placeholder)
+                        .data(if (hasRealImg) item.imageUrl else R.drawable.img_deal_placeholder)
                         .crossfade(true)
                         .build(),
-                    placeholder = painterResource(R.drawable.img_deal_placeholder),
+                    placeholder = if (hasRealImg) null else painterResource(R.drawable.img_deal_placeholder),
                     error = painterResource(R.drawable.img_deal_placeholder),
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
@@ -230,13 +231,19 @@ fun ProductCatalogItemCard(
                                 style = PriceTextStyleCard,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                        }
-                        if (item.originalPrice != null && item.originalPrice != item.salePrice) {
+                            if (item.originalPrice != null && item.originalPrice != item.salePrice) {
+                                Text(
+                                    text = "$${formatNumber(item.originalPrice)}",
+                                    style = CodeTextStyle.copy(textDecoration = TextDecoration.LineThrough),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 2.dp),
+                                )
+                            }
+                        } else if (item.originalPrice != null) {
                             Text(
-                                text = "$${formatNumber(item.originalPrice)}",
-                                style = CodeTextStyle.copy(textDecoration = TextDecoration.LineThrough),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 2.dp),
+                                text = "原價 NT$${formatNumber(item.originalPrice)}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.secondary,
                             )
                         }
                     }
@@ -340,12 +347,13 @@ fun RelatedDealRowCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val hasRelatedPhoto = !deal.imageUrl.isNullOrBlank()
             AsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(deal.imageUrl ?: R.drawable.img_deal_placeholder)
+                    .data(if (hasRelatedPhoto) deal.imageUrl else R.drawable.img_deal_placeholder)
                     .crossfade(true)
                     .build(),
-                placeholder = painterResource(R.drawable.img_deal_placeholder),
+                placeholder = if (hasRelatedPhoto) null else painterResource(R.drawable.img_deal_placeholder),
                 error = painterResource(R.drawable.img_deal_placeholder),
                 contentDescription = deal.title,
                 contentScale = ContentScale.Crop,

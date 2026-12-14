@@ -42,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -113,6 +114,16 @@ fun DealsFeedScreen(
                     onOpenWebCapture = onOpenWebCapture,
                     onOpenAddDeal = onOpenAddDeal,
                 )
+            }
+
+            // 1b. Non-blocking live sync progress indicator
+            if (uiState.syncState.isRefreshing) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    SyncProgressCard(
+                        progressText = uiState.syncState.progressText ?: "正在同步賣場最新商品…",
+                        progressFraction = uiState.syncState.progressFraction,
+                    )
+                }
             }
 
             // 2. Prominent Expired vs Active Segmented Filter
@@ -368,7 +379,8 @@ private fun HeroBannerHeader(
                             color = Color.White,
                         )
                         Text(
-                            text = uiState.syncState.statusMessage?.take(36)
+                            text = (if (uiState.syncState.isRefreshing) uiState.syncState.progressText else uiState.syncState.statusMessage)
+                                ?.take(42)
                                 ?: stringResource(R.string.hero_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.88f),
@@ -508,6 +520,63 @@ fun ExpirySegmentedControl(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncProgressCard(
+    progressText: String,
+    progressFraction: Float?,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sync_progress_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = progressText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                if (progressFraction != null) {
+                    Text(
+                        text = "${(progressFraction * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (progressFraction != null) {
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
                 )
             }
         }
