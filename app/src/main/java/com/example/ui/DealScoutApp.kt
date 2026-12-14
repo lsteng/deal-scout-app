@@ -1,0 +1,398 @@
+package com.example.ui
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import android.net.Uri
+import com.example.R
+import com.example.data.DealEntity
+import com.example.ui.components.AddDealBottomSheet
+import com.example.ui.components.ReminderBottomSheet
+import com.example.ui.screens.DealDetailScreen
+import com.example.ui.screens.DealsFeedScreen
+import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.ProductArticleScreen
+import com.example.ui.screens.WebCaptureScreen
+import com.example.viewmodel.DealViewModel
+
+const val ROUTE_DEALS = "deals"
+const val ROUTE_FAVORITES = "favorites"
+const val ROUTE_BROWSER = "browser"
+const val ROUTE_DETAIL = "detail/{dealId}"
+const val ROUTE_PRODUCT_ARTICLE = "product_article?url={url}&title={title}"
+
+private data class TopLevelDestination(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String,
+)
+
+private val topLevelDestinations = listOf(
+    TopLevelDestination(
+        route = ROUTE_DEALS,
+        labelRes = R.string.nav_deals,
+        selectedIcon = Icons.Filled.LocalOffer,
+        unselectedIcon = Icons.Outlined.LocalOffer,
+        tag = "nav_deals",
+    ),
+    TopLevelDestination(
+        route = ROUTE_FAVORITES,
+        labelRes = R.string.nav_favorites,
+        selectedIcon = Icons.Filled.Favorite,
+        unselectedIcon = Icons.Outlined.FavoriteBorder,
+        tag = "nav_favorites",
+    ),
+    TopLevelDestination(
+        route = ROUTE_BROWSER,
+        labelRes = R.string.nav_browser,
+        selectedIcon = Icons.Filled.Language,
+        unselectedIcon = Icons.Outlined.Language,
+        tag = "nav_browser",
+    ),
+)
+
+@Composable
+fun DealScoutApp(
+    viewModel: DealViewModel,
+    initialDealId: String? = null,
+    onConsumeInitialDealId: () -> Unit = {},
+) {
+    val navController = rememberNavController()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var reminderTargetDeal by remember { mutableStateOf<DealEntity?>(null) }
+    var showAddDealSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    LaunchedEffect(initialDealId) {
+        if (!initialDealId.isNullOrBlank()) {
+            navController.navigate("detail/$initialDealId")
+            onConsumeInitialDealId()
+        }
+    }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val isTopLevel = currentRoute in setOf(ROUTE_DEALS, ROUTE_FAVORITES, ROUTE_BROWSER)
+
+    fun navigateTopLevel(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (useNavRail && isTopLevel) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    topLevelDestinations.forEach { dest ->
+                        val selected = currentRoute == dest.route
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { navigateTopLevel(dest.route) },
+                            icon = {
+                                NavIconWithBadge(
+                                    dest = dest,
+                                    selected = selected,
+                                    favoriteCount = uiState.favoriteCount,
+                                )
+                            },
+                            label = { Text(stringResource(dest.labelRes)) },
+                            modifier = Modifier.testTag(dest.tag),
+                        )
+                    }
+                }
+            }
+
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                contentWindowInsets = WindowInsets.safeDrawing,
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                floatingActionButton = {
+                    if (currentRoute == ROUTE_DEALS) {
+                        FloatingActionButton(
+                            onClick = { showAddDealSheet = true },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("fab_add_deal"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.action_add_deal),
+                            )
+                        }
+                    }
+                },
+                bottomBar = {
+                    if (!useNavRail && isTopLevel) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                        ) {
+                            topLevelDestinations.forEach { dest ->
+                                val selected = currentRoute == dest.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(dest.route) },
+                                    icon = {
+                                        NavIconWithBadge(
+                                            dest = dest,
+                                            selected = selected,
+                                            favoriteCount = uiState.favoriteCount,
+                                        )
+                                    },
+                                    label = { Text(stringResource(dest.labelRes)) },
+                                    modifier = Modifier.testTag(dest.tag),
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { innerPadding ->
+                NavHost(
+                    navController = navController,
+                    startDestination = ROUTE_DEALS,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    composable(ROUTE_DEALS) {
+                        DealsFeedScreen(
+                            uiState = uiState,
+                            onRefresh = { viewModel.refreshFromDayBuy() },
+                            onSelectExpiryFilter = viewModel::setExpiryFilter,
+                            onSelectSourceFilter = viewModel::setSourceFilter,
+                            onSelectSortOrder = viewModel::setSortOrder,
+                            onSearchQueryChange = viewModel::updateSearchQuery,
+                            onOpenDeal = { dealId -> navController.navigate("detail/$dealId") },
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onOpenReminder = { deal -> reminderTargetDeal = deal },
+                            onOpenWebCapture = { navigateTopLevel(ROUTE_BROWSER) },
+                            onOpenAddDeal = { showAddDealSheet = true },
+                        )
+                    }
+
+                    composable(ROUTE_FAVORITES) {
+                        FavoritesScreen(
+                            uiState = uiState,
+                            onSelectExpiryFilter = viewModel::setFavoriteExpiryFilter,
+                            onOpenDeal = { dealId -> navController.navigate("detail/$dealId") },
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onOpenReminder = { deal -> reminderTargetDeal = deal },
+                            onGoToFeed = { navigateTopLevel(ROUTE_DEALS) },
+                        )
+                    }
+
+                    composable(ROUTE_BROWSER) {
+                        WebCaptureScreen(
+                            onExtractJson = { rawJson, pageUrl, onDone ->
+                                viewModel.importFromWebViewJson(rawJson, pageUrl, onDone)
+                            },
+                            onCapturedNavigateToFeed = { navigateTopLevel(ROUTE_DEALS) },
+                        )
+                    }
+
+                    composable(
+                        route = ROUTE_DETAIL,
+                        arguments = listOf(navArgument("dealId") { type = NavType.StringType }),
+                    ) { backStackEntry ->
+                        val dealId = backStackEntry.arguments?.getString("dealId").orEmpty()
+                        val dealFlow = remember(dealId) { viewModel.observeDeal(dealId) }
+                        val deal by dealFlow.collectAsStateWithLifecycle(initialValue = null)
+                        val isEnriching by viewModel.isEnrichingDeal.collectAsStateWithLifecycle()
+                        val relatedDeals = remember(uiState.allDeals, dealId, deal?.category) {
+                            uiState.allDeals
+                                .filter { it.id != dealId }
+                                .sortedWith(
+                                    compareBy<DealEntity> { it.isExpired() }
+                                        .thenByDescending { it.category == deal?.category }
+                                        .thenByDescending { it.publishedAtMillis }
+                                )
+                                .take(8)
+                        }
+
+                        DealDetailScreen(
+                            deal = deal,
+                            relatedDeals = relatedDeals,
+                            isEnriching = isEnriching,
+                            onBack = { navController.popBackStack() },
+                            onEnrichDetail = { force -> viewModel.enrichDealDetail(dealId, force) },
+                            onCaptureFromWebViewHtml = { rawHtml, pageUrl ->
+                                viewModel.enrichDealFromWebViewHtml(dealId, rawHtml, pageUrl)
+                            },
+                            onToggleFavorite = { viewModel.toggleFavorite(dealId) },
+                            onToggleOtherFavorite = viewModel::toggleFavorite,
+                            onOpenOtherDeal = { targetId -> navController.navigate("detail/$targetId") },
+                            onOpenProductArticle = { targetUrl, targetTitle ->
+                                val encodedUrl = Uri.encode(targetUrl)
+                                val encodedTitle = Uri.encode(targetTitle)
+                                navController.navigate("product_article?url=$encodedUrl&title=$encodedTitle")
+                            },
+                            onOpenReminder = { target -> reminderTargetDeal = target },
+                            onSaveNote = { note -> viewModel.updateReminderNote(dealId, note) },
+                            onAddProductItem = { name, sale, orig, disc, code, img, detailUrl, desc ->
+                                viewModel.addProductItem(dealId, name, sale, orig, disc, code, img, detailUrl, desc)
+                            },
+                            onRemoveProductItem = { itemId ->
+                                viewModel.removeProductItem(dealId, itemId)
+                            },
+                            onDeleteDeal = { viewModel.deleteDeal(dealId) },
+                        )
+                    }
+
+                    composable(
+                        route = ROUTE_PRODUCT_ARTICLE,
+                        arguments = listOf(
+                            navArgument("url") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument("title") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
+                    ) { backStackEntry ->
+                        val url = backStackEntry.arguments?.getString("url").orEmpty()
+                        val title = backStackEntry.arguments?.getString("title").orEmpty()
+                        val productPageState by viewModel.productPageState.collectAsStateWithLifecycle()
+
+                        ProductArticleScreen(
+                            productUrl = url,
+                            fallbackTitle = title,
+                            loadState = productPageState,
+                            onLoadPage = { viewModel.loadProductArticle(url, title) },
+                            onParseRenderedHtml = { rawHtml, currentUrl ->
+                                viewModel.parseProductArticleFromWebViewHtml(rawHtml, currentUrl, title)
+                            },
+                            onBookmarkPage = { page -> viewModel.bookmarkProductPage(page) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    reminderTargetDeal?.let { target ->
+        ReminderBottomSheet(
+            deal = target,
+            onDismiss = { reminderTargetDeal = null },
+            onSchedule = { triggerAtMillis, label ->
+                viewModel.scheduleReminder(target.id, triggerAtMillis, label)
+            },
+            onCancelReminder = { viewModel.cancelReminder(target.id) },
+            onSendTestNotification = { viewModel.sendTestNotification(target) },
+        )
+    }
+
+    if (showAddDealSheet) {
+        AddDealBottomSheet(
+            isImportingUrl = uiState.syncState.isImportingUrl,
+            onDismiss = { showAddDealSheet = false },
+            onImportUrl = { url ->
+                viewModel.importSingleUrl(url) { imported ->
+                    if (imported != null) {
+                        showAddDealSheet = false
+                        navController.navigate("detail/${imported.id}")
+                    }
+                }
+            },
+            onSaveManual = { title, sale, original, discount, code, store, endDate, imgUrl, desc, category ->
+                viewModel.addManualDeal(
+                    title = title,
+                    salePrice = sale,
+                    originalPrice = original,
+                    discountAmount = discount,
+                    itemCode = code,
+                    storeName = store,
+                    endDateIso = endDate,
+                    imageUrl = imgUrl,
+                    description = desc,
+                    category = category,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun NavIconWithBadge(
+    dest: TopLevelDestination,
+    selected: Boolean,
+    favoriteCount: Int,
+) {
+    val icon = if (selected) dest.selectedIcon else dest.unselectedIcon
+    if (dest.route == ROUTE_FAVORITES && favoriteCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge { Text(text = if (favoriteCount > 99) "99+" else "$favoriteCount") }
+            }
+        ) {
+            Icon(imageVector = icon, contentDescription = null)
+        }
+    } else {
+        Icon(imageVector = icon, contentDescription = null)
+    }
+}

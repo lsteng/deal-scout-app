@@ -1,0 +1,93 @@
+<resources>
+    <string name="app_name">賣場優惠情報</string>
+
+    <!-- Navigation -->
+    <string name="nav_deals">優惠情報</string>
+    <string name="nav_favorites">收藏提醒</string>
+    <string name="nav_browser">網頁擷取</string>
+
+    <!-- Header & Sources -->
+    <string name="hero_subtitle">daybuy.tw 即時賣場目擊與好市多特惠</string>
+    <string name="source_all">全部來源</string>
+    <string name="source_sightings">賣場優惠目擊情報</string>
+    <string name="source_costco">好市多優惠</string>
+    <string name="source_manual">自訂目擊筆記</string>
+
+    <!-- Expiry Filters -->
+    <string name="filter_active">未過期</string>
+    <string name="filter_expired">已過期</string>
+    <string name="filter_all_status">全部期間</string>
+    <string name="badge_active">優惠中</string>
+    <string name="badge_expiring_soon">即將到期</string>
+    <string name="badge_expired">已過期</string>
+    <string name="badge_no_date">依現場為主</string>
+
+    <!-- Search & Actions -->
+    <string name="search_placeholder">搜尋商品名稱、貨號、分店或說明…</string>
+    <string name="action_refresh">重新抓取</string>
+    <string name="action_web_capture">內建瀏覽器擷取</string>
+    <string name="action_add_deal">新增目擊情報</string>
+    <string name="action_open_source">開啟原文連結</string>
+    <string name="action_share">分享情報</string>
+    <string name="action_favorite">收藏優惠</string>
+    <string name="action_unfavorite">取消收藏</string>
+    <string name="action_set_reminder">設定到期提醒</string>
+    <string name="action_cancel_reminder">取消提醒</string>
+    <string name="action_test_notification">測試推播通知</string>
+    <string name="action_save">儲存</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_delete">刪除</string>
+    <string name="action_back">返回</string>
+    <string name="action_clear_search">清除搜尋</string>
+
+    <!-- Reminder Labels -->
+    <string name="reminder_channel_name">優惠到期提醒</string>
+    <string name="reminder_channel_desc">在您收藏的好市多與賣場優惠結束前傳送提醒通知</string>
+    <string name="reminder_dialog_title">設定優惠商品提醒</string>
+    <string name="reminder_opt_1h">1 小時後提醒</string>
+    <string name="reminder_opt_tomorrow_9am">明天上午 09:00</string>
+    <string name="reminder_opt_1day_before">優惠截止前 1 天上午 09:00</string>
+    <string name="reminder_opt_3days_before">優惠截止前 3 天上午 09:00</string>
+    <string name="reminder_opt_test_10s">10 秒後立即測試提醒</string>
+    <string name="reminder_permission_rationale">開啟通知權限後，系統就能在優惠截止前準時提醒您。</string>
+
+    <!-- Empty & Error States -->
+    <string name="empty_deals_title">尚未擷取到優惠情報</string>
+    <string name="empty_deals_body">點選上方「重新抓取」連線 daybuy.tw，或使用「網頁擷取」透過內建瀏覽器載入頁面並自動解析商品照片、價格與說明。</string>
+    <string name="empty_filter_title">此篩選條件下沒有符合的優惠</string>
+    <string name="empty_filter_body">試著切換「未過期 / 已過期」狀態，或清除搜尋關鍵字。</string>
+    <string name="empty_favorites_title">還沒有收藏任何優惠商品</string>
+    <string name="empty_favorites_body">在優惠列表點擊愛心即可收藏，並可設定專屬提醒，不怕錯過好市多限時特價。</string>
+
+    <!-- Browser Extractor -->
+    <string name="browser_title">daybuy.tw 即時擷取</string>
+    <string name="browser_extract_now">擷取此頁優惠商品</string>
+    <string name="browser_open_hypermarket">賣場目擊情報</string>
+    <string name="browser_open_costco">好市多專區</string>
+    <string name="browser_hint">若網站啟用瀏覽器驗證，等待頁面載入完成後點擊「擷取此頁優惠商品」即可自動匯入商品照片、說明與價格。</string>
+
+    <!-- Add Deal Dialog -->
+    <string name="add_deal_title">新增賣場目擊 / 匯入連結</string>
+    <string name="field_title">商品名稱 *</string>
+    <string name="field_sale_price">特價金額（例：479）</string>
+    <string name="field_original_price">原價（例：599）</string>
+    <string name="field_discount">折抵金額（例：120）</string>
+    <string name="field_item_code">商品貨號（選填）</string>
+    <string name="field_store">目擊賣場 / 分店（例：好市多內湖店）</string>
+    <string name="field_end_date">優惠截止日（YYYY-MM-DD）</string>
+    <string name="field_image_url">商品照片網址（選填）</string>
+    <string name="field_description">商品說明與規格</string>
+    <string name="field_import_url">貼上 daybuy.tw 文章網址自動解析</string>
+    <string name="action_parse_url">解析連結</string>
+
+    <!-- Detail Labels -->
+    <string name="detail_title">優惠商品詳情</string>
+    <string name="detail_price_section">價格與折抵資訊</string>
+    <string name="detail_period_section">優惠期間與賣場</string>
+    <string name="detail_desc_section">優惠商品說明</string>
+    <string name="detail_reminder_section">收藏與到期提醒</string>
+    <string name="detail_gallery">商品照片</string>
+    <string name="detail_product_list_title">優惠商品清單圖文</string>
+    <string name="detail_more_deals_title">更多賣場優惠商品清單</string>
+    <string name="action_add_product_item">新增商品</string>
+</resources>
