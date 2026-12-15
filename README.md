@@ -1,5 +1,7 @@
 # 賣場優惠情報
 
+[Google Play](https://play.google.com/store/apps/details?id=com.aistudio.dealscout.kvrpmw) · [GitHub](https://github.com/lsteng/deal-scout-app) · [MIT License](LICENSE)
+
 「賣場優惠情報」是一款專為台灣 Costco 好市多與大賣場消費者打造的 Android 應用程式，整理來自 `daybuy.tw` 的賣場優惠目擊情報與好市多特惠商品，集中呈現商品照片、價格、折抵金額、規格說明與優惠期限，協助使用者快速掌握未過期特價、收藏心儀商品並設定到期提醒。
 
 - **Package ID（Application ID）**：`com.aistudio.dealscout.kvrpmw`
