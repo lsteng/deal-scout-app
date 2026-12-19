@@ -2,6 +2,8 @@ package com.example.scraper
 
 import com.example.data.DealCategory
 import com.example.data.DealEntity
+import com.example.data.PriceHistoryCodec
+import com.example.data.PriceHistoryEntry
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -35,6 +37,7 @@ data class ProductLinkCandidate(
     val linkTitle: String,
     val itemCode: String?,
     val previewImageUrl: String?,
+    val priceTagImageUrl: String? = null,
     val inlineSalePrice: Int?,
     val inlineOriginalPrice: Int?,
     val inlineDiscountAmount: Int?,
@@ -245,6 +248,42 @@ object DayBuyProductParser {
             lower.contains("googlesyndication")
     }
 
+    /**
+     * Filters out roundup cover collages, promo banners (Telegram/LINE QR), and UI icons so they
+     * are never mistaken for an individual product's warehouse price-tag photo.
+     */
+    fun isCoverOrPromoImage(url: String): Boolean {
+        if (isNonProductImage(url)) return true
+        val lower = url.lowercase()
+        return lower.contains("_cover") ||
+            lower.contains("-cover") ||
+            lower.contains("/cover") ||
+            lower.contains("cover_") ||
+            lower.contains("cover.") ||
+            lower.contains("banner") ||
+            lower.contains("telegram") ||
+            lower.contains("qrcode") ||
+            lower.contains("qr_code") ||
+            lower.contains("line_oa") ||
+            lower.contains("050453jggegcmeweewmvbc")
+    }
+
+    private fun extractImageUrlFromSingleImg(img: Element, baseUrl: String): String? {
+        val w = img.attr("width").toIntOrNull()
+        val h = img.attr("height").toIntOrNull()
+        if (w != null && h != null && w in 1..48 && h in 1..48) return null
+        val candidates = listOfNotNull(
+            resolveHttpUrl(img.attr("data-original"), baseUrl),
+            resolveHttpUrl(img.attr("data-lazy-src"), baseUrl),
+            resolveHttpUrl(img.attr("data-src"), baseUrl),
+            parseSrcSetBestUrl(img.attr("data-srcset"), baseUrl),
+            parseSrcSetBestUrl(img.attr("data-lazy-srcset"), baseUrl),
+            parseSrcSetBestUrl(img.attr("srcset"), baseUrl),
+            resolveHttpUrl(img.attr("src"), baseUrl),
+        )
+        return candidates.firstOrNull { !isNonProductImage(it) }
+    }
+
     fun extractOgImage(doc: Document, baseUrl: String): String? {
         val metaSelectors = listOf(
             "meta[property=og:image]",
@@ -437,9 +476,107 @@ object DayBuyProductParser {
         val inheritedDateRange = articleMeta.dateRangeText.ifBlank { articleCandidate.listingDateRangeText }
         val inheritedMarkedEnded = articleMeta.isMarkedEnded || articleCandidate.listingIsMarkedEnded
 
+        /**
+         * Reliably pairs a product link inside a sightings roundup article (e.g. daybuy.tw/costco/290420/)
+         * with its own warehouse price-tag photo.
+         *
+         * Verified live on daybuy.tw sightings articles (290420, 288070):
+         * Each item follows `<p><img src="...LINE_ALBUM_...jpg"></p>` (or bare `<img>`, occasionally
+         * separated by 1-2 empty `<p></p>` / ad `<div></div>` spacers) immediately followed by
+         * `<p><a href="https://www.daybuy.tw/costco/<id>/">商品名 #貨號</a></p>`.
+         *
+         * Safety guarantees against mis-pairing:
+         * 1. Never pairs cover collages, banners, logos, or Telegram promo images.
+         * 2. Stops immediately upon hitting another product link, heading (h1-h4), table, hr,
+         *    or prose paragraph (text >= 35 chars) so a product without a photo never steals a
+         *    neighbor's photo.
+         * 3. Each image URL can only be assigned once (`assignedUrls`).
+         * 4. Returns null whenever association is ambiguous.
+         */
+        fun findReliablePriceTagImage(
+            anchor: Element,
+            container: Element,
+            selfProductPostId: String,
+            assignedUrls: MutableSet<String>,
+        ): String? {
+            // 1. Find the outermost single-product block enclosing this anchor inside `container`
+            var block: Element = anchor
+            while (block.parent() != null && block.parent() !== container) {
+                val parent = block.parent() ?: break
+                val parentTag = parent.tagName().lowercase()
+                if (parentTag !in setOf("p", "li", "figure", "tr", "div", "span", "strong", "b", "em", "h2", "h3", "h4")) {
+                    break
+                }
+                val distinctProductIdsInParent = parent.select("a[href]")
+                    .mapNotNull { a -> resolveHttpUrl(a.attr("href"), articleUrl) }
+                    .mapNotNull { href -> DealTextExtractor.extractDayBuyCostcoPostId(href) }
+                    .filter { it != selfPostId }
+                    .distinct()
+                if (distinctProductIdsInParent.size > 1) break
+                if (distinctProductIdsInParent.size == 1 && distinctProductIdsInParent[0] != selfProductPostId) break
+                block = parent
+                if (parentTag in setOf("p", "li", "figure", "tr")) break
+            }
+
+            // Rule A: Single-product block itself contains the photo (e.g. <figure><img><figcaption><a>...</a></figcaption></figure>)
+            val inlineBlockImgs = extractAllImageUrls(block, articleUrl)
+                .filter { !isCoverOrPromoImage(it) && it !in assignedUrls }
+            if (inlineBlockImgs.size == 1) {
+                val chosen = inlineBlockImgs.first()
+                assignedUrls.add(chosen)
+                return chosen
+            }
+
+            // Rule B: Immediately preceding sibling image block (skipping up to 3 empty spacer/ad nodes)
+            var prev = block.previousElementSibling()
+            var emptySkips = 0
+            while (prev != null && emptySkips <= 3) {
+                val tag = prev.tagName().lowercase()
+                if (tag in setOf("h1", "h2", "h3", "h4", "table", "hr", "section", "nav", "header", "footer")) {
+                    return null
+                }
+                // Stop if this sibling belongs to another product link
+                val hasOtherProductLink = prev.select("a[href]").any { a ->
+                    val href = resolveHttpUrl(a.attr("href"), articleUrl) ?: return@any false
+                    val pid = DealTextExtractor.extractDayBuyCostcoPostId(href) ?: return@any false
+                    pid != selfPostId && pid != selfProductPostId
+                }
+                if (hasOtherProductLink) return null
+
+                val siblingImgs = if (tag == "img") {
+                    listOfNotNull(extractImageUrlFromSingleImg(prev, articleUrl))
+                } else {
+                    extractAllImageUrls(prev, articleUrl)
+                }
+
+                if (siblingImgs.isNotEmpty()) {
+                    // Reject image blocks mixed with long prose/promo text
+                    if (prev.text().trim().length >= 35) return null
+                    // Take the image closest to the product link; do not skip past cover/already-assigned images
+                    val candidateImg = siblingImgs.last()
+                    if (!isCoverOrPromoImage(candidateImg) && candidateImg !in assignedUrls) {
+                        assignedUrls.add(candidateImg)
+                        return candidateImg
+                    }
+                    return null
+                }
+
+                // No image in this sibling: allow skipping empty spacers / empty ad divs, stop on real text
+                val prevText = prev.text().trim()
+                if (prevText.isEmpty()) {
+                    emptySkips++
+                    prev = prev.previousElementSibling()
+                } else {
+                    return null
+                }
+            }
+            return null
+        }
+
         fun scanContainerForLinks(container: Element?): List<ProductLinkCandidate> {
             if (container == null) return emptyList()
             val byProductUrl = LinkedHashMap<String, ProductLinkCandidate>()
+            val assignedPriceTagUrls = mutableSetOf<String>()
 
             container.select("a[href]").forEach { anchor ->
                 if (isInsideNoiseWidget(anchor, container)) return@forEach
@@ -495,11 +632,19 @@ object DayBuyProductParser {
                     ?: rowContainer?.takeIf { it.select("a[href]").size <= 3 }
                         ?.let { extractBestImageUrl(it, articleUrl) }
 
+                val pairedPriceTagImg = findReliablePriceTagImage(
+                    anchor = anchor,
+                    container = container,
+                    selfProductPostId = postId,
+                    assignedUrls = assignedPriceTagUrls,
+                )
+
                 val candidate = ProductLinkCandidate(
                     productUrl = normalizedHref,
                     linkTitle = linkTitle.take(120),
                     itemCode = itemCode,
                     previewImageUrl = previewImg,
+                    priceTagImageUrl = pairedPriceTagImg,
                     inlineSalePrice = inlineMeta.salePrice,
                     inlineOriginalPrice = inlineMeta.originalPrice,
                     inlineDiscountAmount = inlineMeta.discountAmount,
@@ -523,6 +668,7 @@ object DayBuyProductParser {
                         linkTitle = if (candidate.linkTitle.length > existing.linkTitle.length) candidate.linkTitle else existing.linkTitle,
                         itemCode = existing.itemCode ?: candidate.itemCode,
                         previewImageUrl = existing.previewImageUrl ?: candidate.previewImageUrl,
+                        priceTagImageUrl = existing.priceTagImageUrl ?: candidate.priceTagImageUrl,
                         inlineSalePrice = existing.inlineSalePrice ?: candidate.inlineSalePrice,
                         inlineOriginalPrice = existing.inlineOriginalPrice ?: candidate.inlineOriginalPrice,
                         inlineDiscountAmount = existing.inlineDiscountAmount ?: candidate.inlineDiscountAmount,
@@ -623,6 +769,7 @@ object DayBuyProductParser {
                     linkTitle = if (newer.linkTitle.length >= older.linkTitle.length) newer.linkTitle else older.linkTitle,
                     itemCode = newer.itemCode ?: older.itemCode,
                     previewImageUrl = newer.previewImageUrl ?: older.previewImageUrl,
+                    priceTagImageUrl = newer.priceTagImageUrl ?: older.priceTagImageUrl,
                     inlineSalePrice = newer.inlineSalePrice ?: older.inlineSalePrice,
                     inlineOriginalPrice = newer.inlineOriginalPrice ?: older.inlineOriginalPrice,
                     inlineDiscountAmount = newer.inlineDiscountAmount ?: older.inlineDiscountAmount,
@@ -682,14 +829,18 @@ object DayBuyProductParser {
         } else {
             emptyList()
         }
+        val cleanPriceTagUrl = candidate.priceTagImageUrl?.takeIf { !isCoverOrPromoImage(it) }
         val allImages = buildList {
             if (ogImage != null) add(ogImage)
+            if (cleanPriceTagUrl != null) add(cleanPriceTagUrl)
             addAll(primaryImages)
             addAll(bodyImages)
             if (candidate.previewImageUrl != null && !isNonProductImage(candidate.previewImageUrl)) {
                 add(candidate.previewImageUrl)
             }
         }.distinct().take(12)
+
+        val priceHistory = extractPriceHistoryEntries(cleanedPrimary ?: cleanedBody)
 
         // Extract structured product info lines AND include full primary text so div/span/br price lines
         // like "原價: 4999 元" or "價格：399元" are NEVER missed!
@@ -818,7 +969,54 @@ object DayBuyProductParser {
             sourceArticleTitle = candidate.sourceArticleTitle,
             updatedAtText = pageMeta.updatedAtText,
             fetchedAtMillis = nowMillis,
+            priceTagImageUrl = cleanPriceTagUrl,
+            priceHistoryJson = PriceHistoryCodec.encode(priceHistory),
         )
+    }
+
+    /**
+     * Extracts the 「歷史價格」 table from a daybuy.tw product page (e.g. date + price rows).
+     */
+    fun extractPriceHistoryEntries(root: Element?): List<PriceHistoryEntry> {
+        if (root == null) return emptyList()
+        val entries = mutableListOf<PriceHistoryEntry>()
+        val seenKeys = mutableSetOf<String>()
+
+        root.select("table").forEach { table ->
+            val headerText = table.select("thead, th, caption").text()
+            if (!headerText.contains("歷史價格") && !headerText.contains("價格紀錄")) return@forEach
+
+            val rows = table.select("tbody tr").ifEmpty { table.select("tr") }
+            rows.forEach { tr ->
+                val tds = tr.select("td").map { it.text().trim() }.filter { it.isNotBlank() }
+                if (tds.size < 2) return@forEach
+                val col0 = tds[0]
+                val col1 = tds[1]
+                if (col0.contains("日期") || col0.contains("時間") || col0.contains("歷史價格")) return@forEach
+
+                val digits = Regex("""(\d{1,3}(?:,\d{3})+|\d{2,6})""")
+                    .find(col1)
+                    ?.groupValues?.get(1)
+                    ?.replace(",", "")
+                    ?.toIntOrNull()
+                val formattedPrice = if (digits != null) {
+                    "NT$${com.example.data.formatNumber(digits)}"
+                } else {
+                    col1
+                }
+                val key = "$col0|$formattedPrice"
+                if (seenKeys.add(key)) {
+                    entries.add(
+                        PriceHistoryEntry(
+                            date = col0,
+                            priceText = formattedPrice,
+                            priceAmount = digits,
+                        )
+                    )
+                }
+            }
+        }
+        return entries.take(15)
     }
 
     private fun extractStructuredTextLines(cleanedContent: Element?): List<String> {

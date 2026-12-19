@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.content.Context
+import com.example.ocr.OcrStatus
+import com.example.ocr.PriceTagOcrEngine
 import com.example.reminder.DealReminderScheduler
 import com.example.scraper.DayBuyScraper
 import com.example.scraper.DealTextExtractor
@@ -10,16 +12,26 @@ import com.example.scraper.ScrapeResult
 import com.example.scraper.SyncProgress
 import com.example.scraper.WebViewExtractScript
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class DealRepository(
     private val context: Context,
     private val dealDao: DealDao,
     private val scraper: DayBuyScraper = DayBuyScraper(),
+    private val ocrEngine: PriceTagOcrEngine = PriceTagOcrEngine(),
 ) {
+
+    private val inFlightOcrDealIds = ConcurrentHashMap.newKeySet<String>()
+    private val ocrSemaphore = Semaphore(2)
 
     val allDeals: Flow<List<DealEntity>> = dealDao.observeAllDeals()
 
@@ -43,6 +55,113 @@ class DealRepository(
             dealDao.deleteStaleArticlePlaceholders()
         }
         return result
+    }
+
+    /**
+     * Runs strictly on-device ML Kit OCR for deals that have a paired warehouse price-tag photo
+     * (`priceTagImageUrl`) without an explicit text sale price yet.
+     * - Checks local Room cache by imageUrl / itemCode first to avoid repeated OCR.
+     * - Bounded concurrency (2 workers) and catches all failures so the feed is never blocked.
+     */
+    suspend fun processPendingPriceTagOcr(maxCount: Int = 25) = withContext(Dispatchers.IO) {
+        val pending = dealDao.getDealsNeedingOcr(limit = maxCount)
+        if (pending.isEmpty()) return@withContext
+        coroutineScope {
+            pending.map { deal ->
+                async(Dispatchers.IO) {
+                    ocrSemaphore.withPermit {
+                        processSingleDealOcr(deal, forceReRun = false)
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    /**
+     * Ensures on-device OCR has run for a specific deal (e.g. when opening its detail page or
+     * tapping "重新辨識"). Returns true if a promotional sale price was confidently recognized.
+     */
+    suspend fun ensureDealPriceTagOcr(dealId: String, forceReRun: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            val deal = dealDao.getDealById(dealId) ?: return@withContext false
+            ocrSemaphore.withPermit {
+                processSingleDealOcr(deal, forceReRun = forceReRun)
+            }
+        }
+
+    private suspend fun processSingleDealOcr(deal: DealEntity, forceReRun: Boolean): Boolean {
+        val tagUrl = deal.priceTagImageUrl?.trim()?.takeIf { it.isNotBlank() } ?: return false
+        if (!forceReRun && deal.salePrice != null) return true
+        if (!forceReRun && deal.ocrSourceImageUrl == tagUrl &&
+            deal.ocrStatusEnum in setOf(OcrStatus.SUCCESS, OcrStatus.NO_PRICE)
+        ) {
+            return deal.ocrSalePrice != null
+        }
+
+        if (!inFlightOcrDealIds.add(deal.id)) return false
+        return try {
+            // Local cache lookup by itemCode+imageUrl or imageUrl before running ML Kit
+            if (!forceReRun) {
+                val cached = deal.itemCode?.let { code ->
+                    dealDao.findCachedOcrByItemCodeAndImage(code, tagUrl)
+                } ?: dealDao.findCachedOcrByImageUrl(tagUrl)
+
+                if (cached != null) {
+                    val safeSale = cached.ocrSalePrice?.takeIf { candidateSale ->
+                        deal.originalPrice == null || candidateSale < deal.originalPrice
+                    }
+                    val safeDisc = cached.ocrDiscountAmount ?: if (deal.originalPrice != null && safeSale != null && deal.originalPrice > safeSale) {
+                        deal.originalPrice - safeSale
+                    } else {
+                        null
+                    }
+                    val cachedStatus = if (safeSale != null) OcrStatus.SUCCESS.key else OcrStatus.NO_PRICE.key
+                    dealDao.updateOcrResult(
+                        id = deal.id,
+                        ocrSalePrice = safeSale,
+                        ocrDiscountAmount = safeDisc,
+                        ocrStatus = cachedStatus,
+                        ocrSourceImageUrl = tagUrl,
+                    )
+                    return safeSale != null
+                }
+            }
+
+            dealDao.updateOcrResult(
+                id = deal.id,
+                ocrSalePrice = deal.ocrSalePrice,
+                ocrDiscountAmount = deal.ocrDiscountAmount,
+                ocrStatus = OcrStatus.PENDING.key,
+                ocrSourceImageUrl = tagUrl,
+            )
+
+            val result = ocrEngine.recognizePriceTag(
+                imageUrl = tagUrl,
+                originalPriceHint = deal.originalPrice,
+                itemCodeHint = deal.itemCode,
+                refererUrl = deal.sourceArticleUrl.ifBlank { deal.sourceUrl },
+            )
+
+            dealDao.updateOcrResult(
+                id = deal.id,
+                ocrSalePrice = result.salePrice,
+                ocrDiscountAmount = result.discountAmount,
+                ocrStatus = result.status.key,
+                ocrSourceImageUrl = tagUrl,
+            )
+            result.salePrice != null
+        } catch (_: Throwable) {
+            dealDao.updateOcrResult(
+                id = deal.id,
+                ocrSalePrice = null,
+                ocrDiscountAmount = null,
+                ocrStatus = OcrStatus.FAILED.key,
+                ocrSourceImageUrl = tagUrl,
+            )
+            false
+        } finally {
+            inFlightOcrDealIds.remove(deal.id)
+        }
     }
 
     suspend fun importFromWebViewJson(rawJson: String?, pageUrl: String): Int {

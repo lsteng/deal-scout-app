@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [DealEntity::class], version = 3, exportSchema = false)
+@Database(entities = [DealEntity::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dealDao(): DealDao
 
@@ -42,6 +42,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE deals ADD COLUMN priceTagImageUrl TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE deals ADD COLUMN ocrSalePrice INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE deals ADD COLUMN ocrDiscountAmount INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE deals ADD COLUMN ocrStatus TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE deals ADD COLUMN ocrSourceImageUrl TEXT DEFAULT NULL")
+                db.execSQL("ALTER TABLE deals ADD COLUMN priceHistoryJson TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -49,7 +60,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "deal_scout_db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

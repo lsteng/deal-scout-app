@@ -327,6 +327,8 @@ fun DealScoutApp(
                             onDeleteDeal = { viewModel.deleteDeal(dealId) },
                             onOpenPhotoViewer = openPhotoViewer,
                             onPhotoUnavailable = showPhotoUnavailableMessage,
+                            onEnsurePriceTagOcr = { viewModel.ensureDealPriceTagOcr(dealId) },
+                            onRetryPriceTagOcr = { viewModel.retryDealPriceTagOcr(dealId) },
                         )
                     }
 

@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
+import com.example.ocr.OcrStatus
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -43,6 +44,62 @@ interface DealDao {
     @Query("UPDATE deals SET itemsJson = :itemsJson WHERE id = :id")
     suspend fun updateItemsJson(id: String, itemsJson: String)
 
+    @Query(
+        """
+        UPDATE deals
+        SET ocrSalePrice = :ocrSalePrice,
+            ocrDiscountAmount = :ocrDiscountAmount,
+            ocrStatus = :ocrStatus,
+            ocrSourceImageUrl = :ocrSourceImageUrl
+        WHERE id = :id
+        """
+    )
+    suspend fun updateOcrResult(
+        id: String,
+        ocrSalePrice: Int?,
+        ocrDiscountAmount: Int?,
+        ocrStatus: String,
+        ocrSourceImageUrl: String?,
+    )
+
+    @Query(
+        """
+        SELECT * FROM deals
+        WHERE ocrSourceImageUrl = :imageUrl
+          AND ocrStatus IN ('SUCCESS', 'NO_PRICE')
+        LIMIT 1
+        """
+    )
+    suspend fun findCachedOcrByImageUrl(imageUrl: String): DealEntity?
+
+    @Query(
+        """
+        SELECT * FROM deals
+        WHERE itemCode = :itemCode
+          AND ocrSourceImageUrl = :imageUrl
+          AND ocrStatus IN ('SUCCESS', 'NO_PRICE')
+        LIMIT 1
+        """
+    )
+    suspend fun findCachedOcrByItemCodeAndImage(itemCode: String, imageUrl: String): DealEntity?
+
+    @Query(
+        """
+        SELECT * FROM deals
+        WHERE priceTagImageUrl IS NOT NULL
+          AND priceTagImageUrl != ''
+          AND salePrice IS NULL
+          AND (
+              ocrSourceImageUrl IS NULL
+              OR ocrSourceImageUrl != priceTagImageUrl
+              OR ocrStatus = 'NONE'
+          )
+        ORDER BY publishedAtMillis DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun getDealsNeedingOcr(limit: Int = 30): List<DealEntity>
+
     @Query("DELETE FROM deals WHERE id = :id")
     suspend fun deleteById(id: String)
 
@@ -54,7 +111,9 @@ interface DealDao {
           AND (
               isProduct = 0
               OR ((imageUrl IS NULL OR imageUrl = '')
+                  AND (priceTagImageUrl IS NULL OR priceTagImageUrl = '')
                   AND salePrice IS NULL
+                  AND ocrSalePrice IS NULL
                   AND originalPrice IS NULL
                   AND discountAmount IS NULL)
               OR title LIKE '%現場優惠情報%'
@@ -83,6 +142,20 @@ interface DealDao {
                 fresh
             } else {
                 val keepFreshDates = fresh.publishedAtMillis >= existing.publishedAtMillis
+                val resolvedPriceTagUrl = if (keepFreshDates) {
+                    fresh.priceTagImageUrl ?: existing.priceTagImageUrl
+                } else {
+                    existing.priceTagImageUrl ?: fresh.priceTagImageUrl
+                }
+                val sameTagAsCachedOcr = !resolvedPriceTagUrl.isNullOrBlank() &&
+                    resolvedPriceTagUrl == existing.ocrSourceImageUrl
+                val mergedGallery = (
+                    listOfNotNull(
+                        fresh.imageUrl ?: existing.imageUrl,
+                        resolvedPriceTagUrl,
+                    ) + fresh.galleryList + existing.galleryList
+                    ).distinct().take(12).joinToString("\n")
+
                 fresh.copy(
                     isFavorite = existing.isFavorite,
                     reminderAtMillis = existing.reminderAtMillis,
@@ -93,11 +166,7 @@ interface DealDao {
                         existing.description
                     },
                     imageUrl = fresh.imageUrl ?: existing.imageUrl,
-                    galleryUrls = if (fresh.galleryUrls.length >= existing.galleryUrls.length) {
-                        fresh.galleryUrls
-                    } else {
-                        existing.galleryUrls
-                    },
+                    galleryUrls = mergedGallery,
                     itemsJson = if (fresh.itemsJson.length >= existing.itemsJson.length) {
                         fresh.itemsJson
                     } else {
@@ -138,6 +207,32 @@ interface DealDao {
                     },
                     updatedAtText = fresh.updatedAtText.ifBlank { existing.updatedAtText },
                     fetchedAtMillis = maxOf(fresh.fetchedAtMillis, existing.fetchedAtMillis),
+                    priceTagImageUrl = resolvedPriceTagUrl,
+                    ocrSalePrice = when {
+                        fresh.ocrSalePrice != null -> fresh.ocrSalePrice
+                        sameTagAsCachedOcr -> existing.ocrSalePrice
+                        else -> null
+                    },
+                    ocrDiscountAmount = when {
+                        fresh.ocrDiscountAmount != null -> fresh.ocrDiscountAmount
+                        sameTagAsCachedOcr -> existing.ocrDiscountAmount
+                        else -> null
+                    },
+                    ocrStatus = when {
+                        fresh.ocrStatus != OcrStatus.NONE.key -> fresh.ocrStatus
+                        sameTagAsCachedOcr -> existing.ocrStatus
+                        else -> OcrStatus.NONE.key
+                    },
+                    ocrSourceImageUrl = when {
+                        !fresh.ocrSourceImageUrl.isNullOrBlank() -> fresh.ocrSourceImageUrl
+                        sameTagAsCachedOcr -> existing.ocrSourceImageUrl
+                        else -> null
+                    },
+                    priceHistoryJson = if (fresh.priceHistoryJson.length >= existing.priceHistoryJson.length) {
+                        fresh.priceHistoryJson
+                    } else {
+                        existing.priceHistoryJson
+                    },
                 )
             }
         }

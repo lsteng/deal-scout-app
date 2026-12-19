@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.ZoomIn
@@ -83,16 +86,48 @@ fun DealCard(
     val status = deal.expiryStatus()
     val isExpired = status == ExpiryStatus.EXPIRED
     val daysRemaining = deal.daysRemaining()
-    val hasRealPhoto = !deal.imageUrl.isNullOrBlank()
-    val gallery = remember(deal.imageUrl, deal.galleryUrls) { deal.galleryList }
-    var photoLoadState by remember(deal.imageUrl) {
+    val primaryImageUrl = deal.imageUrl ?: deal.priceTagImageUrl
+    val hasRealPhoto = !primaryImageUrl.isNullOrBlank()
+    val gallery = remember(deal.imageUrl, deal.priceTagImageUrl, deal.galleryUrls) { deal.galleryList }
+    val priceTagIndex = remember(deal.imageUrl, deal.priceTagImageUrl, deal.galleryUrls) {
+        deal.priceTagGalleryIndex()
+    }
+    val hasDistinctPriceTag = deal.hasDistinctPriceTagPhoto && priceTagIndex >= 0
+    val effectiveSalePrice = deal.effectiveSalePrice
+    val effectiveDiscount = deal.effectiveDiscountAmount
+
+    var photoLoadState by remember(primaryImageUrl) {
         mutableStateOf(
             if (hasRealPhoto) ViewerImageLoadState.LOADING else ViewerImageLoadState.FAILED
         )
     }
+    var priceTagThumbLoadState by remember(deal.priceTagImageUrl) {
+        mutableStateOf(
+            if (deal.hasPriceTagPhoto) ViewerImageLoadState.LOADING else ViewerImageLoadState.FAILED
+        )
+    }
+
     val zoomPhotoLabel = stringResource(R.string.action_zoom_photo)
     val loadFailedMessage = stringResource(R.string.viewer_image_load_failed)
     val loadingMessage = stringResource(R.string.viewer_image_loading)
+
+    val openPriceTagViewer: () -> Unit = {
+        val targetIndex = priceTagIndex.takeIf { it >= 0 } ?: 0
+        when {
+            gallery.isNotEmpty() && (
+                !hasDistinctPriceTag && photoLoadState == ViewerImageLoadState.SUCCESS ||
+                    hasDistinctPriceTag && priceTagThumbLoadState != ViewerImageLoadState.FAILED
+                ) -> {
+                onPhotoClick?.invoke(gallery, targetIndex, "${deal.title} · 價牌照")
+            }
+            priceTagThumbLoadState == ViewerImageLoadState.FAILED -> {
+                onPhotoUnavailable?.invoke(loadFailedMessage)
+            }
+            else -> {
+                onPhotoUnavailable?.invoke(loadingMessage)
+            }
+        }
+    }
 
     Card(
         modifier = modifier
@@ -148,7 +183,7 @@ fun DealCard(
                 val grayscaleMatrix = ColorMatrix().apply { setToSaturation(0.15f) }
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(if (hasRealPhoto) deal.imageUrl else R.drawable.img_deal_placeholder)
+                        .data(if (hasRealPhoto) primaryImageUrl else R.drawable.img_deal_placeholder)
                         .crossfade(true)
                         .build(),
                     placeholder = if (hasRealPhoto) null else painterResource(R.drawable.img_deal_placeholder),
@@ -182,8 +217,8 @@ fun DealCard(
                             Brush.verticalGradient(
                                 0f to Color.Black.copy(alpha = 0.34f),
                                 0.38f to Color.Transparent,
-                                0.65f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.50f),
+                                0.62f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.56f),
                             )
                         )
                 )
@@ -229,8 +264,8 @@ fun DealCard(
                     }
                 }
 
-                // Bottom-left Discount Ribbon if available
-                if (deal.discountAmount != null && !isExpired) {
+                // Bottom-left Discount Ribbon or Expired stamp
+                if (effectiveDiscount != null && !isExpired) {
                     Surface(
                         color = semantic.discountTag,
                         shape = RoundedCornerShape(10.dp),
@@ -239,16 +274,13 @@ fun DealCard(
                             .padding(12.dp),
                     ) {
                         Text(
-                            text = "現折 NT$${formatNumber(deal.discountAmount)}",
+                            text = "現折 NT$${formatNumber(effectiveDiscount)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = semantic.onDiscountTag,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
-                }
-
-                // Center-bottom Expired stamp if expired
-                if (isExpired) {
+                } else if (isExpired) {
                     Surface(
                         color = Color.Black.copy(alpha = 0.72f),
                         shape = RoundedCornerShape(10.dp),
@@ -263,10 +295,100 @@ fun DealCard(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }
+                } else if (deal.hasPriceTagPhoto && !hasDistinctPriceTag) {
+                    // Hero image itself is the warehouse price-tag photo
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.68f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocalOffer,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.label_price_tag_full),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                            )
+                        }
+                    }
                 }
 
-                // Bottom-right Zoom affordance pill when real photo is loaded
-                if (hasRealPhoto && photoLoadState == ViewerImageLoadState.SUCCESS) {
+                // Bottom-right: When BOTH product photo AND price-tag photo exist, show tappable
+                // price-tag thumbnail pill (>= 48dp touch target) so users can inspect the price tag in 1 tap!
+                if (hasDistinctPriceTag) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                onClickLabel = stringResource(R.string.action_view_price_tag),
+                                onClick = openPriceTagViewer,
+                            )
+                            .testTag("deal_card_pricetag_${deal.id}"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(deal.priceTagImageUrl)
+                                    .crossfade(true)
+                                    .build(),
+                                error = painterResource(R.drawable.img_deal_placeholder),
+                                contentDescription = stringResource(R.string.action_view_price_tag),
+                                contentScale = ContentScale.Crop,
+                                onLoading = { priceTagThumbLoadState = ViewerImageLoadState.LOADING },
+                                onSuccess = { priceTagThumbLoadState = ViewerImageLoadState.SUCCESS },
+                                onError = { priceTagThumbLoadState = ViewerImageLoadState.FAILED },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(8.dp)),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ZoomIn,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.label_price_tag_photo),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                    )
+                                }
+                                Text(
+                                    text = "1/${gallery.size} 張",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                )
+                            }
+                        }
+                    }
+                } else if (hasRealPhoto && photoLoadState == ViewerImageLoadState.SUCCESS) {
+                    // Standard Zoom affordance pill when only 1 image or no distinct price-tag
                     Surface(
                         color = Color.Black.copy(alpha = 0.58f),
                         shape = RoundedCornerShape(10.dp),
@@ -337,14 +459,34 @@ fun DealCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            when {
-                                deal.salePrice != null -> {
+                        when {
+                            effectiveSalePrice != null -> {
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Surface(
+                                        color = if (isExpired) {
+                                            semantic.expiredBadgeContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        },
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.padding(bottom = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.label_sale_price),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isExpired) {
+                                                semantic.expiredBadge
+                                            } else {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
                                     Text(
-                                        text = "NT$${formatNumber(deal.salePrice)}",
+                                        text = "NT$${formatNumber(effectiveSalePrice)}",
                                         style = PriceTextStyleCard,
                                         color = if (isExpired) {
                                             semantic.expiredBadge
@@ -352,7 +494,7 @@ fun DealCard(
                                             MaterialTheme.colorScheme.primary
                                         },
                                     )
-                                    if (deal.originalPrice != null && deal.originalPrice != deal.salePrice) {
+                                    if (deal.originalPrice != null && deal.originalPrice != effectiveSalePrice) {
                                         Text(
                                             text = "原價 $${formatNumber(deal.originalPrice)}",
                                             style = CodeTextStyle.copy(textDecoration = TextDecoration.LineThrough),
@@ -361,14 +503,87 @@ fun DealCard(
                                         )
                                     }
                                 }
-                                deal.originalPrice != null -> {
+                                if (deal.isSalePriceFromOcr) {
+                                    Text(
+                                        text = stringResource(R.string.ocr_disclaimer),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            deal.hasPriceTagPhoto -> {
+                                // Price-tag photo exists but OCR didn't confirm a sale price: NEVER fabricate!
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(onClick = openPriceTagViewer)
+                                            .testTag("deal_card_see_pricetag_pill_${deal.id}"),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.PhotoLibrary,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.price_see_tag_photo),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (deal.originalPrice != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = RoundedCornerShape(6.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.label_original_price),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = "NT$${formatNumber(deal.originalPrice)}",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isExpired) {
+                                                semantic.expiredBadge
+                                            } else {
+                                                MaterialTheme.colorScheme.secondary
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            deal.originalPrice != null -> {
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.secondaryContainer,
                                         shape = RoundedCornerShape(6.dp),
                                         modifier = Modifier.padding(bottom = 3.dp),
                                     ) {
                                         Text(
-                                            text = "原價",
+                                            text = stringResource(R.string.label_original_price),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -384,29 +599,29 @@ fun DealCard(
                                         },
                                     )
                                 }
-                                deal.discountAmount != null -> {
-                                    Text(
-                                        text = "現折 NT$${formatNumber(deal.discountAmount)}",
-                                        style = PriceTextStyleCard,
-                                        color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                deal.priceText.isNotBlank() -> {
-                                    Text(
-                                        text = deal.priceText,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                else -> {
-                                    Text(
-                                        text = "價格待確認",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                            }
+                            effectiveDiscount != null -> {
+                                Text(
+                                    text = "現折 NT$${formatNumber(effectiveDiscount)}",
+                                    style = PriceTextStyleCard,
+                                    color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            deal.priceText.isNotBlank() -> {
+                                Text(
+                                    text = deal.priceText,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isExpired) semantic.expiredBadge else MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = "價格待確認",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
 
@@ -424,6 +639,8 @@ fun DealCard(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     // Reminder Button (48dp touch target)
                     val hasReminder = deal.reminderAtMillis != null

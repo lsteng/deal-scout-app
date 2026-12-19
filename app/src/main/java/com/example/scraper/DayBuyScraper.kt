@@ -455,7 +455,24 @@ class DayBuyScraper(
             salePrice = originalPrice - discountAmount
         }
 
+        val resolvedTagUrl = if (isArticleNewer) {
+            candidate.priceTagImageUrl ?: cached.priceTagImageUrl
+        } else {
+            cached.priceTagImageUrl ?: candidate.priceTagImageUrl
+        }
+        val tagChanged = !resolvedTagUrl.isNullOrBlank() && resolvedTagUrl != cached.ocrSourceImageUrl
+        val mergedGallery = (
+            listOfNotNull(cached.imageUrl, resolvedTagUrl) + cached.galleryList
+            ).distinct().take(12).joinToString("\n")
+
         return cached.copy(
+            imageUrl = cached.imageUrl ?: resolvedTagUrl,
+            galleryUrls = mergedGallery,
+            priceTagImageUrl = resolvedTagUrl,
+            ocrSalePrice = if (tagChanged) null else cached.ocrSalePrice,
+            ocrDiscountAmount = if (tagChanged) null else cached.ocrDiscountAmount,
+            ocrStatus = if (tagChanged) com.example.ocr.OcrStatus.NONE.key else cached.ocrStatus,
+            ocrSourceImageUrl = if (tagChanged) null else cached.ocrSourceImageUrl,
             salePrice = salePrice,
             originalPrice = originalPrice,
             discountAmount = discountAmount,
@@ -579,6 +596,11 @@ class DayBuyScraper(
             dateRangeText = existing.dateRangeText.ifBlank { parsed.dateRangeText },
             isMarkedEnded = existing.isMarkedEnded || parsed.isMarkedEnded,
             updatedAtText = existing.updatedAtText.ifBlank { parsed.updatedAtText },
+            priceHistoryJson = if (parsed.priceHistoryJson.length > existing.priceHistoryJson.length) {
+                parsed.priceHistoryJson
+            } else {
+                existing.priceHistoryJson
+            },
             detailFetched = true,
             fetchedAtMillis = System.currentTimeMillis(),
         )
@@ -796,6 +818,8 @@ class DayBuyScraper(
         val isProductPage = DealTextExtractor.extractDayBuyCostcoPostId(url) != null ||
             allImages.isNotEmpty() || meta.salePrice != null || meta.originalPrice != null
 
+        val priceHistory = DayBuyProductParser.extractPriceHistoryEntries(contentRoot ?: doc.body())
+
         return DealEntity(
             id = DealTextExtractor.canonicalProductId(itemCode, url),
             title = DayBuyProductParser.cleanTitle(title),
@@ -820,6 +844,7 @@ class DayBuyScraper(
             isProduct = isProductPage,
             updatedAtText = meta.updatedAtText,
             fetchedAtMillis = System.currentTimeMillis(),
+            priceHistoryJson = com.example.data.PriceHistoryCodec.encode(priceHistory),
         )
     }
 

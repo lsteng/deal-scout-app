@@ -100,4 +100,16 @@
     <string name="viewer_image_load_failed">圖片載入失敗，暫時無法放大檢視</string>
     <string name="viewer_image_loading">圖片載入中，請稍候再試</string>
     <string name="viewer_retry_load">重新載入</string>
+
+    <!-- Price Tag Photo & On-Device OCR -->
+    <string name="label_sale_price">優惠價</string>
+    <string name="label_original_price">原價</string>
+    <string name="label_price_tag_photo">價牌照</string>
+    <string name="label_price_tag_full">現場價牌照片</string>
+    <string name="action_view_price_tag">查看價牌照片</string>
+    <string name="action_retry_ocr">重新辨識</string>
+    <string name="price_see_tag_photo">優惠價見價牌照片</string>
+    <string name="ocr_disclaimer">OCR 辨識僅供參考，以價牌照片為準</string>
+    <string name="ocr_running_hint">正在本機辨識價牌優惠價…</string>
+    <string name="detail_price_history_section">歷史價格紀錄</string>
 </resources>

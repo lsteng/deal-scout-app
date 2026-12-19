@@ -189,6 +189,32 @@ class DealViewModel(
 
     init {
         refreshFromDayBuy(silentIfEmpty = false)
+        scheduleBackgroundPriceTagOcr()
+    }
+
+    fun scheduleBackgroundPriceTagOcr(maxCount: Int = 25) {
+        viewModelScope.launch {
+            repository.processPendingPriceTagOcr(maxCount = maxCount)
+        }
+    }
+
+    fun ensureDealPriceTagOcr(dealId: String) {
+        viewModelScope.launch {
+            repository.ensureDealPriceTagOcr(dealId, forceReRun = false)
+        }
+    }
+
+    fun retryDealPriceTagOcr(dealId: String) {
+        viewModelScope.launch {
+            val recognized = repository.ensureDealPriceTagOcr(dealId, forceReRun = true)
+            _events.tryEmit(
+                if (recognized) {
+                    "已從價牌照片辨識優惠價（僅供參考，以價牌照片為準）"
+                } else {
+                    "價牌文字不易判讀，請直接點擊價牌照片放大檢視"
+                }
+            )
+        }
     }
 
     fun observeDeal(dealId: String): Flow<DealEntity?> = repository.observeDeal(dealId)
@@ -249,6 +275,7 @@ class DealViewModel(
                     if (!silentIfEmpty) {
                         _events.tryEmit("已從 daybuy.tw 更新 ${result.deals.size} 件優惠商品")
                     }
+                    scheduleBackgroundPriceTagOcr()
                 }
                 is ScrapeResult.BlockedOrDynamic -> {
                     syncStateFlow.update {
@@ -302,6 +329,7 @@ class DealViewModel(
             syncStateFlow.update { it.copy(isImportingUrl = false) }
             if (imported != null) {
                 _events.tryEmit("已匯入：${imported.title}")
+                scheduleBackgroundPriceTagOcr()
             } else {
                 _events.tryEmit("無法直接解析此連結，請改用「網頁擷取」開啟該頁面後擷取。")
             }
@@ -493,7 +521,7 @@ class DealViewModel(
         return when (sortOrder) {
             DealSortOrder.NEWEST -> deals.sortedWith(
                 compareByDescending<DealEntity> { it.publishedAtMillis / 60_000L }
-                    .thenByDescending { !it.imageUrl.isNullOrBlank() && (it.salePrice != null || it.originalPrice != null) }
+                    .thenByDescending { !it.imageUrl.isNullOrBlank() && (it.effectiveSalePrice != null || it.hasPriceTagPhoto || it.originalPrice != null) }
                     .thenByDescending { it.publishedAtMillis }
             )
             DealSortOrder.EXPIRING_SOON -> deals.sortedWith(
@@ -502,11 +530,11 @@ class DealViewModel(
                     .thenByDescending { it.publishedAtMillis }
             )
             DealSortOrder.BIGGEST_DISCOUNT -> deals.sortedWith(
-                compareByDescending<DealEntity> { it.discountAmount ?: -1 }
+                compareByDescending<DealEntity> { it.effectiveDiscountAmount ?: -1 }
                     .thenByDescending { it.publishedAtMillis }
             )
             DealSortOrder.LOWEST_PRICE -> deals.sortedWith(
-                compareBy<DealEntity> { it.salePrice ?: it.originalPrice ?: Int.MAX_VALUE }
+                compareBy<DealEntity> { it.effectiveSalePrice ?: it.originalPrice ?: Int.MAX_VALUE }
                     .thenByDescending { it.publishedAtMillis }
             )
         }

@@ -35,10 +35,13 @@ import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storefront
@@ -86,6 +89,7 @@ import com.example.data.DealEntity
 import com.example.data.DealProductItem
 import com.example.data.ExpiryStatus
 import com.example.data.formatNumber
+import com.example.ocr.OcrStatus
 import com.example.scraper.sanitizeHttpUrl
 import com.example.ui.components.AddProductItemBottomSheet
 import com.example.ui.components.CategoryPill
@@ -133,6 +137,8 @@ fun DealDetailScreen(
     onDeleteDeal: () -> Unit,
     onOpenPhotoViewer: (images: List<String>, initialIndex: Int, title: String) -> Unit,
     onPhotoUnavailable: (String) -> Unit,
+    onEnsurePriceTagOcr: () -> Unit = {},
+    onRetryPriceTagOcr: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val semantic = LocalDealSemanticColors.current
@@ -143,8 +149,13 @@ fun DealDetailScreen(
     val loadingMessage = stringResource(R.string.viewer_image_loading)
 
     LaunchedEffect(deal?.id) {
-        if (deal != null && (!deal.detailFetched || deal.productItems.isEmpty())) {
-            onEnrichDetail(false)
+        if (deal != null) {
+            if (!deal.detailFetched || deal.productItems.isEmpty()) {
+                onEnrichDetail(false)
+            }
+            if (deal.hasPriceTagPhoto && deal.salePrice == null && deal.ocrStatusEnum == OcrStatus.NONE) {
+                onEnsurePriceTagOcr()
+            }
         }
     }
 
@@ -325,6 +336,68 @@ fun DealDetailScreen(
                             }
                         }
 
+                        val priceTagIdx = deal.priceTagGalleryIndex()
+                        val isCurrentSlidePriceTag = priceTagIdx >= 0 && pagerState.currentPage == priceTagIdx
+                        if (isCurrentSlidePriceTag) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.LocalOffer,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.label_price_tag_full),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                }
+                            }
+                        } else if (priceTagIdx >= 0) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.75f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(12.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onOpenPhotoViewer(images, priceTagIdx, "${deal.title} · 價牌照")
+                                    }
+                                    .testTag("detail_hero_jump_pricetag_button"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.action_view_price_tag),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+
                         if (pageLoadStates[pagerState.currentPage] == ViewerImageLoadState.SUCCESS) {
                             Surface(
                                 color = Color.Black.copy(alpha = 0.62f),
@@ -414,7 +487,11 @@ fun DealDetailScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
 
-                    // 3-Column Price Breakdown Card (售價/特價 | 原價 | 現折)
+                    // 3-Column Price Breakdown Card (優惠價 | 原價 | 現折)
+                    val effectiveSalePrice = deal.effectiveSalePrice
+                    val effectiveDiscount = deal.effectiveDiscountAmount
+                    val priceTagIndex = deal.priceTagGalleryIndex()
+
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -444,17 +521,45 @@ fun DealDetailScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (deal.salePrice == null && deal.originalPrice != null) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(8.dp),
-                                    ) {
-                                        Text(
-                                            text = "僅有原價資訊",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                        )
+                                when {
+                                    deal.isSalePriceFromOcr -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text(
+                                                text = "價牌本機辨識",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    effectiveSalePrice == null && deal.hasPriceTagPhoto -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.price_see_tag_photo),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                    }
+                                    effectiveSalePrice == null && deal.originalPrice != null -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                        ) {
+                                            Text(
+                                                text = "僅有原價資訊",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -463,24 +568,33 @@ fun DealDetailScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                // Column 1: 特價 / 售價
+                                // Column 1: 優惠價 / 特價
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Text(
-                                        text = "特價 / 售價",
+                                        text = stringResource(R.string.label_sale_price),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = deal.salePrice?.let { "NT$${formatNumber(it)}" } ?: "—",
-                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        text = when {
+                                            effectiveSalePrice != null -> "NT$${formatNumber(effectiveSalePrice)}"
+                                            deal.hasPriceTagPhoto -> "見價牌照片"
+                                            else -> "—"
+                                        },
+                                        style = if (effectiveSalePrice != null) {
+                                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
+                                        } else {
+                                            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        },
                                         color = when {
-                                            deal.salePrice == null -> MaterialTheme.colorScheme.onSurfaceVariant
-                                            isExpired -> semantic.expiredBadge
-                                            else -> MaterialTheme.colorScheme.primary
+                                            effectiveSalePrice != null && isExpired -> semantic.expiredBadge
+                                            effectiveSalePrice != null -> MaterialTheme.colorScheme.primary
+                                            deal.hasPriceTagPhoto -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                     )
                                 }
@@ -496,14 +610,14 @@ fun DealDetailScreen(
                                     modifier = Modifier.weight(1f),
                                 ) {
                                     Text(
-                                        text = "原價",
+                                        text = stringResource(R.string.label_original_price),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    val showStrikethrough = deal.salePrice != null &&
+                                    val showStrikethrough = effectiveSalePrice != null &&
                                         deal.originalPrice != null &&
-                                        deal.originalPrice != deal.salePrice
+                                        deal.originalPrice != effectiveSalePrice
                                     Text(
                                         text = deal.originalPrice?.let { "NT$${formatNumber(it)}" } ?: "—",
                                         style = if (showStrikethrough) {
@@ -540,10 +654,10 @@ fun DealDetailScreen(
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = deal.discountAmount?.let { "-$${formatNumber(it)}" } ?: "—",
+                                        text = effectiveDiscount?.let { "-$${formatNumber(it)}" } ?: "—",
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                                         color = when {
-                                            deal.discountAmount == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            effectiveDiscount == null -> MaterialTheme.colorScheme.onSurfaceVariant
                                             isExpired -> semantic.expiredBadge
                                             else -> semantic.discountTag
                                         },
@@ -551,9 +665,9 @@ fun DealDetailScreen(
                                 }
                             }
 
-                            if (deal.discountAmount != null) {
+                            if (effectiveDiscount != null) {
                                 val pctText = if (deal.originalPrice != null && deal.originalPrice > 0) {
-                                    val pct = (deal.discountAmount * 100) / deal.originalPrice
+                                    val pct = (effectiveDiscount * 100) / deal.originalPrice
                                     "（約省 $pct%）"
                                 } else {
                                     ""
@@ -568,7 +682,7 @@ fun DealDetailScreen(
                                     shape = RoundedCornerShape(10.dp),
                                 ) {
                                     Text(
-                                        text = "本次現折 NT$${formatNumber(deal.discountAmount)}$pctText",
+                                        text = "本次現折 NT$${formatNumber(effectiveDiscount)}$pctText",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (isExpired) {
                                             semantic.expiredBadge
@@ -577,6 +691,142 @@ fun DealDetailScreen(
                                         },
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     )
+                                }
+                            }
+
+                            // OCR disclaimer + direct price-tag photo zoom button
+                            if (deal.isSalePriceFromOcr || deal.hasPriceTagPhoto) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                if (deal.isSalePriceFromOcr) {
+                                    Text(
+                                        text = stringResource(R.string.ocr_disclaimer),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("detail_ocr_disclaimer"),
+                                    )
+                                } else if (deal.ocrStatusEnum == OcrStatus.PENDING) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.ocr_running_hint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                } else if (deal.salePrice == null) {
+                                    Text(
+                                        text = "${stringResource(R.string.price_see_tag_photo)}（${stringResource(R.string.ocr_disclaimer)}）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                if (deal.hasPriceTagPhoto && images.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val idx = priceTagIndex.takeIf { it >= 0 } ?: 0
+                                                onOpenPhotoViewer(images, idx, "${deal.title} · 價牌照")
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("detail_open_pricetag_button"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ZoomIn,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(stringResource(R.string.action_view_price_tag))
+                                        }
+                                        if (deal.salePrice == null && deal.ocrStatusEnum != OcrStatus.PENDING) {
+                                            OutlinedButton(
+                                                onClick = onRetryPriceTagOcr,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("detail_retry_ocr_button"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Refresh,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(stringResource(R.string.action_retry_ocr))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Historical Price Records card (when available from product page)
+                    val historyEntries = remember(deal.priceHistoryJson) { deal.priceHistoryList }
+                    if (historyEntries.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_price_history_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.detail_price_history_section),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                historyEntries.forEachIndexed { idx, entry ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = entry.date,
+                                            style = CodeTextStyle,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Text(
+                                            text = entry.priceText,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -2,6 +2,7 @@ package com.example.data
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.example.ocr.OcrStatus
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -23,6 +24,47 @@ enum class ExpiryStatus {
     EXPIRING_SOON,
     EXPIRED,
     NO_DATE,
+}
+
+data class PriceHistoryEntry(
+    val date: String,
+    val priceText: String,
+    val priceAmount: Int? = null,
+)
+
+object PriceHistoryCodec {
+    private const val FIELD_SEP = "\t"
+
+    fun encode(entries: List<PriceHistoryEntry>): String {
+        if (entries.isEmpty()) return ""
+        return entries.joinToString("\n") { entry ->
+            val safeDate = entry.date.replace("\t", " ").replace("\n", " ").trim()
+            val safePrice = entry.priceText.replace("\t", " ").replace("\n", " ").trim()
+            val amountStr = entry.priceAmount?.toString().orEmpty()
+            "$safeDate$FIELD_SEP$safePrice$FIELD_SEP$amountStr"
+        }
+    }
+
+    fun decode(raw: String): List<PriceHistoryEntry> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .mapNotNull { line ->
+                val parts = line.split(FIELD_SEP)
+                if (parts.size < 2) return@mapNotNull null
+                val date = parts[0].trim()
+                val priceText = parts[1].trim()
+                if (date.isBlank() && priceText.isBlank()) return@mapNotNull null
+                val amount = parts.getOrNull(2)?.trim()?.toIntOrNull()
+                PriceHistoryEntry(
+                    date = date,
+                    priceText = priceText,
+                    priceAmount = amount,
+                )
+            }
+            .toList()
+    }
 }
 
 data class DealProductItem(
@@ -118,14 +160,48 @@ data class DealEntity(
     val sourceArticleTitle: String = "",
     val updatedAtText: String = "",
     val fetchedAtMillis: Long = 0L,
+    val priceTagImageUrl: String? = null,
+    val ocrSalePrice: Int? = null,
+    val ocrDiscountAmount: Int? = null,
+    val ocrStatus: String = OcrStatus.NONE.key,
+    val ocrSourceImageUrl: String? = null,
+    val priceHistoryJson: String = "",
 ) {
     val categoryEnum: DealCategory
         get() = DealCategory.fromKey(category)
+
+    val ocrStatusEnum: OcrStatus
+        get() = OcrStatus.fromKey(ocrStatus)
+
+    val effectiveSalePrice: Int?
+        get() = salePrice ?: ocrSalePrice
+
+    val isSalePriceFromOcr: Boolean
+        get() = salePrice == null && ocrSalePrice != null
+
+    val effectiveDiscountAmount: Int?
+        get() = discountAmount
+            ?: ocrDiscountAmount
+            ?: if (originalPrice != null && effectiveSalePrice != null && originalPrice > effectiveSalePrice!!) {
+                originalPrice - effectiveSalePrice!!
+            } else {
+                null
+            }
+
+    val hasPriceTagPhoto: Boolean
+        get() = !priceTagImageUrl.isNullOrBlank()
+
+    val hasDistinctPriceTagPhoto: Boolean
+        get() {
+            val tag = priceTagImageUrl?.trim()?.takeIf { it.isNotBlank() } ?: return false
+            return tag != imageUrl?.trim()
+        }
 
     val galleryList: List<String>
         get() {
             val combined = buildList {
                 if (!imageUrl.isNullOrBlank()) add(imageUrl.trim())
+                if (!priceTagImageUrl.isNullOrBlank()) add(priceTagImageUrl.trim())
                 galleryUrls.split("\n")
                     .map { it.trim() }
                     .filter { it.isNotBlank() }
@@ -134,11 +210,24 @@ data class DealEntity(
             return combined.distinct()
         }
 
+    fun priceTagGalleryIndex(): Int {
+        val tag = priceTagImageUrl?.trim()?.takeIf { it.isNotBlank() } ?: return -1
+        return galleryList.indexOf(tag)
+    }
+
     val productItems: List<DealProductItem>
         get() = DealProductItemCodec.decode(itemsJson)
 
+    val priceHistoryList: List<PriceHistoryEntry>
+        get() = PriceHistoryCodec.decode(priceHistoryJson)
+
     fun hasVisualOrPriceData(): Boolean =
-        !imageUrl.isNullOrBlank() || salePrice != null || originalPrice != null || discountAmount != null
+        !imageUrl.isNullOrBlank() ||
+            !priceTagImageUrl.isNullOrBlank() ||
+            salePrice != null ||
+            ocrSalePrice != null ||
+            originalPrice != null ||
+            discountAmount != null
 
     /**
      * Returns parsed product items if present; otherwise synthesizes visual image+text
@@ -156,17 +245,23 @@ data class DealEntity(
 
         if (photos.size > 1) {
             return photos.mapIndexed { idx, photoUrl ->
-                val text = paragraphs.getOrNull(idx)
-                    ?: paragraphs.firstOrNull()
-                    ?: description
+                val isTagPhoto = photoUrl == priceTagImageUrl?.trim()
+                val text = when {
+                    isTagPhoto -> "賣場現場價牌實拍照片，點擊上方大圖可雙指放大檢視完整優惠金額與期間。"
+                    else -> paragraphs.getOrNull(idx) ?: paragraphs.firstOrNull() ?: description
+                }
                 DealProductItem(
                     id = "${id}_photo_$idx",
-                    name = if (idx == 0) title else "$title（實拍圖 ${idx + 1}）",
+                    name = when {
+                        idx == 0 -> title
+                        isTagPhoto -> "$title（現場價牌照）"
+                        else -> "$title（實拍圖 ${idx + 1}）"
+                    },
                     description = text,
                     imageUrl = photoUrl,
-                    salePrice = if (idx == 0) salePrice else null,
+                    salePrice = if (idx == 0) effectiveSalePrice else null,
                     originalPrice = if (idx == 0) originalPrice else null,
-                    discountAmount = if (idx == 0) discountAmount else null,
+                    discountAmount = if (idx == 0) effectiveDiscountAmount else null,
                     itemCode = if (idx == 0) itemCode else null,
                 )
             }
@@ -177,10 +272,10 @@ data class DealEntity(
                 id = "${id}_main",
                 name = title,
                 description = description.ifBlank { "依賣場現場標示與優惠公告為準。" },
-                imageUrl = imageUrl,
-                salePrice = salePrice,
+                imageUrl = imageUrl ?: priceTagImageUrl,
+                salePrice = effectiveSalePrice,
                 originalPrice = originalPrice,
-                discountAmount = discountAmount,
+                discountAmount = effectiveDiscountAmount,
                 itemCode = itemCode,
             )
         )
@@ -203,11 +298,16 @@ data class DealEntity(
     }
 
     fun displayPriceSummary(): String {
+        val sale = effectiveSalePrice
+        val disc = effectiveDiscountAmount
         return when {
-            salePrice != null && discountAmount != null ->
-                "NT$${formatNumber(salePrice)}（現折 $${formatNumber(discountAmount)}）"
-            salePrice != null -> "NT$${formatNumber(salePrice)}"
-            discountAmount != null -> "現折 NT$${formatNumber(discountAmount)}"
+            sale != null && disc != null ->
+                "優惠價 NT$${formatNumber(sale)}（現折 $${formatNumber(disc)}）"
+            sale != null -> "優惠價 NT$${formatNumber(sale)}"
+            hasPriceTagPhoto && originalPrice != null ->
+                "優惠價見價牌照片（原價 NT$${formatNumber(originalPrice)}）"
+            hasPriceTagPhoto -> "優惠價見價牌照片"
+            disc != null -> "現折 NT$${formatNumber(disc)}"
             originalPrice != null -> "原價 NT$${formatNumber(originalPrice)}"
             priceText.isNotBlank() -> priceText
             else -> "價格待確認"
@@ -250,11 +350,11 @@ fun epochDayToTaipeiMorningMillis(epochDay: Long, hourOfDay: Int = 9, minute: In
         timeInMillis = epochDay * 86_400_000L
     }
     val y = utcCal.get(Calendar.YEAR)
-    val m = utcCal.get(Calendar.MONTH)
+    val m = utcCal.get(Calendar.MONTH) + 1
     val d = utcCal.get(Calendar.DAY_OF_MONTH)
     val taipeiCal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Taipei")).apply {
         clear()
-        set(y, m, d, hourOfDay, minute, 0)
+        set(y, m - 1, d, hourOfDay, minute, 0)
         set(Calendar.MILLISECOND, 0)
     }
     return taipeiCal.timeInMillis
