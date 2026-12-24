@@ -35,6 +35,7 @@
 - **本地資料庫**：Room Database（透過 KSP 編譯產生，離線保存優惠情報、商品清單、收藏與提醒狀態）
 - **網路與網頁解析**：OkHttp、Jsoup、內建 `WebView` DOM 擷取腳本、Coil（非同步圖片載入）
 - **裝置端圖片文字辨識**：Google ML Kit Text Recognition（`text-recognition-chinese`，完全於裝置端 on-device 離線執行，不需雲端金鑰，用於從賣場價牌照片辨識優惠價與原價並快取於本機資料庫）
+- **使用分析與當機診斷**：Firebase Analytics 與 Firebase Crashlytics（搭配 `app/google-services.json`，啟動時以原始 `Settings.Secure.ANDROID_ID` 設定 User ID，第一階段僅啟用並設定 User ID，不埋設自訂事件）
 - **提醒通知**：Android `AlarmManager`、`BroadcastReceiver` 與系統通知頻道（支援 Android 13+ `POST_NOTIFICATIONS` 權限流程）
 
 ---
@@ -64,8 +65,9 @@
 
 ## 金鑰與隱私說明
 
-- **不需任何 API key**：本 App 建置與執行均**不需要設定任何 API key 或雲端金鑰**，`.env.example` 僅保留註解說明。
-- **裝置端辨識**：優惠價 OCR 採用 Google ML Kit 裝置端（on-device）文字辨識，僅於使用者裝置本機執行，不會將照片上傳至第三方伺服器。
+- **不需額外自訂 API key**：本 App 不使用雲端 LLM 或雲端 OCR，`.env.example` 僅保留註解說明；Firebase 設定已透過 `app/google-services.json` 納入專案。
+- **裝置端辨識**：優惠價 OCR 採用 Google ML Kit 裝置端（on-device）文字辨識，僅於使用者裝置本機執行，不會將價牌照片上傳至第三方伺服器。
+- **使用分析與當機回報**：本 App 整合 Google Firebase Analytics 與 Firebase Crashlytics，蒐集基本使用分析與當機診斷資料，並於啟動時以原始 `Settings.Secure.ANDROID_ID` 執行 `setUserId` 以關聯裝置紀錄（第一階段僅啟用並設定 User ID，不埋設自訂事件）；詳情請參閱 [隱私權政策（PRIVACY.md）](./PRIVACY.md)。
 
 ---
 

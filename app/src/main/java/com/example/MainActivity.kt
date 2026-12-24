@@ -1,7 +1,9 @@
 package com.example
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,6 +16,8 @@ import com.example.ui.DealScoutApp
 import com.example.ui.theme.DealScoutTheme
 import com.example.viewmodel.DealViewModel
 import com.example.viewmodel.DealViewModelFactory
+import com.google.firebase.analytics.FirebaseAnalytics
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 
 class MainActivity : ComponentActivity() {
 
@@ -22,6 +26,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        initFirebaseTelemetry()
         DealReminderScheduler.ensureNotificationChannel(this)
         deepLinkDealId = intent?.getStringExtra(DealReminderScheduler.EXTRA_DEAL_ID)
 
@@ -35,6 +40,20 @@ class MainActivity : ComponentActivity() {
                     initialDealId = deepLinkDealId,
                     onConsumeInitialDealId = { deepLinkDealId = null },
                 )
+            }
+        }
+    }
+
+    @SuppressLint("HardwareIds")
+    private fun initFirebaseTelemetry() {
+        runCatching {
+            val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+                ?.takeIf { it.isNotBlank() }
+            val analytics = FirebaseAnalytics.getInstance(this)
+            val crashlytics = FirebaseCrashlytics.getInstance()
+            if (androidId != null) {
+                analytics.setUserId(androidId)
+                crashlytics.setUserId(androidId)
             }
         }
     }
