@@ -1,4 +1,4 @@
-# 賣場優惠情報
+# 賣場優惠情報 [![Android CI](https://github.com/lsteng/deal-scout-app/actions/workflows/android.yml/badge.svg)](https://github.com/lsteng/deal-scout-app/actions/workflows/android.yml)
 
 [Google Play](https://play.google.com/store/apps/details?id=com.aistudio.dealscout.kvrpmw) · [GitHub](https://github.com/lsteng/deal-scout-app) · [作品入口](https://lsteng.github.io/) · [MIT License](LICENSE)
 
@@ -120,4 +120,6 @@
 - 本應用程式所呈現之第三方內容（包含但不限於商品圖片、品牌商標、商品說明與價格資訊等）之著作權與相關權利均歸原權利人所有，不在本專案 MIT License 授權範圍內。
 - 關於資料處理與隱私保護說明，請參閱 [隱私權政策（PRIVACY.md）](./PRIVACY.md)。
 
+## google-services.json（本機與 CI）
 
+`app/google-services.json` 不進版控（已列入 `.gitignore`）。Clone 後本機建置需自備該檔，放在 `app/google-services.json`；GitHub Actions CI 則由 repository secret `GOOGLE_SERVICES_JSON_B64`（該檔內容的 Base64）在建置前解碼注入。請勿提交該檔。

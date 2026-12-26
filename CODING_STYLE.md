@@ -84,3 +84,7 @@
   - 實際版本號以 `app/build.gradle.kts` 的 `versionCode`／`versionName` 為單一事實來源，發版作業流程記載於 `docs/release.md`。
 - **機密保護**：`.env`、上傳金鑰（`.jks`）、`debug.keystore` 皆不可提交至版本控制；`.env.example` 僅保留無需 API key 的註解說明。
 - **測試要求**：解析器（`DayBuyProductParser`、`DealTextExtractor`、`PriceTagTextParser`）維持純 Kotlin 可在 JVM 直接執行單元測試，修改解析或資料邏輯後應執行 `./gradlew :app:testDebugUnitTest` 驗證。
+
+## google-services.json（本機與 CI）
+
+`app/google-services.json` 不進版控（已列入 `.gitignore`）。Clone 後本機建置需自備該檔，放在 `app/google-services.json`；GitHub Actions CI 則由 repository secret `GOOGLE_SERVICES_JSON_B64`（該檔內容的 Base64）在建置前解碼注入。請勿提交該檔。
