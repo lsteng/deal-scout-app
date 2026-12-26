@@ -98,9 +98,26 @@
 
 ---
 
+## 文件索引
+
+本專案文件與 Open Knowledge Format（OKF）知識包維護於以下路徑（本 README 不記錄版本號與商店審查狀態，發布與同步細節請見作業手冊）：
+
+- [開發規範與程式碼風格（CODING_STYLE.md）](./CODING_STYLE.md)：Kotlin／Compose 慣例、架構分層、資料來源、Firebase 整合、版控與文件維護規則
+- [專案知識包索引（docs/README.md）](./docs/README.md)：OKF（Markdown + YAML frontmatter）文件目錄
+  - [產品總覽（docs/overview.md）](./docs/overview.md)：核心功能、瀏覽層級與使用流程
+  - [系統架構（docs/architecture.md）](./docs/architecture.md)：MVVM／Repository 分層、Room 資料表、導航、權限與分析模組
+  - [資料來源與 OCR 規則（docs/data-sources.md）](./docs/data-sources.md)：`daybuy.tw` 三層解析、價牌照片關聯、內建 WebView 擷取與裝置端 ML Kit OCR
+  - [發布與維護手冊（docs/release.md）](./docs/release.md)：建置指令、AI Studio／GitHub 同步注意事項、`google-services.json` 檢查與 Play 發布流程
+  - [隱私與資料合規（docs/privacy.md）](./docs/privacy.md)：本機資料、網路存取、裝置端 OCR 與 Firebase Analytics／Crashlytics 揭露
+- [隱私權政策（PRIVACY.md）](./PRIVACY.md)：對外揭露之應用程式隱私權政策
+- [開源授權（LICENSE）](./LICENSE)：MIT License 授權條款
+
+---
+
 ## 開源授權
 
 - 本專案程式碼以 **MIT License** 開源授權，詳見 [LICENSE](./LICENSE)。
 - 本應用程式所呈現之第三方內容（包含但不限於商品圖片、品牌商標、商品說明與價格資訊等）之著作權與相關權利均歸原權利人所有，不在本專案 MIT License 授權範圍內。
 - 關於資料處理與隱私保護說明，請參閱 [隱私權政策（PRIVACY.md）](./PRIVACY.md)。
+
 
