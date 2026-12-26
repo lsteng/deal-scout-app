@@ -75,7 +75,7 @@
 
 ## 6. 版本控制、檔案與文件維護慣例
 
-- **`app/google-services.json` 必須納入版控**：
+- **`app/google-services.json` 必須不進版控，CI 由 Secret 注入**：
   - 不可將 `app/google-services.json` 加入 `.gitignore`。
   - **AI Studio 同步注意事項**：從 AI Studio 同步推送至 GitHub 時，平台同步流程可能會刪除 `app/google-services.json`；每次同步或推送後必須檢查該檔案是否存在，若遺失須立即自備份或 Git 歷史還原。
 - **商店素材不進 Repo**：Google Play 商店截圖、置頂大圖（Feature Graphic）、宣傳素材與商店上架文案等檔案不提交至本程式碼儲存庫。
