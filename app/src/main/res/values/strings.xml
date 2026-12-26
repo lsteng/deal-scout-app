@@ -112,4 +112,14 @@
     <string name="ocr_disclaimer">OCR 辨識僅供參考，以價牌照片為準</string>
     <string name="ocr_running_hint">正在本機辨識價牌優惠價…</string>
     <string name="detail_price_history_section">歷史價格紀錄</string>
+
+    <!-- Weekly Export -->
+    <string name="action_export_weekly">匯出當週清單</string>
+    <string name="export_dialog_title">匯出當週清單</string>
+    <string name="export_format_label">選擇匯出格式</string>
+    <string name="export_action_save_file">儲存檔案</string>
+    <string name="export_action_share">系統分享</string>
+    <string name="export_empty_message">本週（%1$s）目前沒有符合期限的商品可匯出</string>
+    <string name="export_save_success">已匯出檔案：%1$s</string>
+    <string name="export_save_failed">匯出失敗，請稍後再試</string>
 </resources>

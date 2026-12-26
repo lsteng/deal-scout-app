@@ -9,11 +9,16 @@ import com.example.data.DealCategory
 import com.example.data.DealEntity
 import com.example.data.DealRepository
 import com.example.data.currentTaiwanEpochDay
+import com.example.export.WeeklyDateWindow
+import com.example.export.WeeklyDealExporter
+import com.example.export.WeeklyExportFormat
+import com.example.export.WeeklyExportPayload
 import com.example.scraper.DayBuyProductParser
 import com.example.scraper.ParsedProductPage
 import com.example.scraper.ProductPageLoadState
 import com.example.scraper.ScrapeResult
 import com.example.scraper.WebViewExtractScript
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ExpiryFilter {
     ACTIVE,
@@ -97,6 +103,11 @@ class DealViewModel(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    val inFlightOcrDealIds: StateFlow<Set<String>> = repository.inFlightOcrDealIdsFlow
+
+    private var ocrDrainJob: Job? = null
+    private val ocrDrainNeedsRerun = AtomicBoolean(false)
 
     val uiState: StateFlow<DealUiState> = combine(
         repository.allDeals,
@@ -188,14 +199,41 @@ class DealViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            repository.ensureOcrParserVersionMigrated()
+            repository.recoverStalePendingOcr()
+        }
         refreshFromDayBuy(silentIfEmpty = false)
-        scheduleBackgroundPriceTagOcr()
     }
 
-    fun scheduleBackgroundPriceTagOcr(maxCount: Int = 25) {
-        viewModelScope.launch {
-            repository.processPendingPriceTagOcr(maxCount = maxCount)
+    fun scheduleBackgroundPriceTagOcr() {
+        if (ocrDrainJob?.isActive == true) {
+            ocrDrainNeedsRerun.set(true)
+            return
         }
+        ocrDrainJob = viewModelScope.launch {
+            do {
+                ocrDrainNeedsRerun.set(false)
+                repository.processPendingPriceTagOcr()
+            } while (ocrDrainNeedsRerun.get())
+        }
+    }
+
+    fun currentWeeklyCountAndWindow(): Pair<Int, WeeklyDateWindow> {
+        val window = WeeklyDealExporter.currentTaipeiWeekWindow()
+        val count = WeeklyDealExporter.filterWeeklyDeals(uiState.value.allDeals, window).size
+        return count to window
+    }
+
+    fun buildWeeklyExport(format: WeeklyExportFormat): WeeklyExportPayload? {
+        return WeeklyDealExporter.buildExportPayload(
+            deals = uiState.value.allDeals,
+            format = format,
+        )
+    }
+
+    fun emitMessage(message: String) {
+        _events.tryEmit(message)
     }
 
     fun ensureDealPriceTagOcr(dealId: String) {
@@ -275,7 +313,6 @@ class DealViewModel(
                     if (!silentIfEmpty) {
                         _events.tryEmit("已從 daybuy.tw 更新 ${result.deals.size} 件優惠商品")
                     }
-                    scheduleBackgroundPriceTagOcr()
                 }
                 is ScrapeResult.BlockedOrDynamic -> {
                     syncStateFlow.update {
@@ -300,6 +337,9 @@ class DealViewModel(
                     }
                 }
             }
+            // Always trigger or re-queue full OCR drain after sync finishes (online or offline fallback)
+            // so newly synced deals are prioritized without competing with an earlier startup OCR job.
+            scheduleBackgroundPriceTagOcr()
         }
     }
 
@@ -315,6 +355,7 @@ class DealViewModel(
                     )
                 }
                 _events.tryEmit("成功擷取 $count 筆優惠商品！")
+                scheduleBackgroundPriceTagOcr()
             } else {
                 _events.tryEmit("此頁未偵測到優惠商品卡片，請捲動頁面或進入文章頁後再試。")
             }

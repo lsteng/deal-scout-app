@@ -42,6 +42,12 @@ data class PriceTagOcrResult(
  */
 object PriceTagTextParser {
 
+    /**
+     * Explicit OCR parser/pipeline version. Incrementing this triggers a one-time reset
+     * of cached NO_PRICE records back to NONE while preserving all SUCCESS results.
+     */
+    const val PARSER_VERSION = 2
+
     private const val MIN_VALID_PRICE = 15
     private const val MAX_VALID_PRICE = 150_000
     private const val MAX_PLAUSIBLE_DISCOUNT_RATIO = 0.80

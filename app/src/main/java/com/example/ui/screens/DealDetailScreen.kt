@@ -139,6 +139,7 @@ fun DealDetailScreen(
     onPhotoUnavailable: (String) -> Unit,
     onEnsurePriceTagOcr: () -> Unit = {},
     onRetryPriceTagOcr: () -> Unit = {},
+    isOcrRunning: Boolean = false,
 ) {
     val context = LocalContext.current
     val semantic = LocalDealSemanticColors.current
@@ -149,11 +150,19 @@ fun DealDetailScreen(
     val loadingMessage = stringResource(R.string.viewer_image_loading)
 
     LaunchedEffect(deal?.id) {
-        if (deal != null) {
-            if (!deal.detailFetched || deal.productItems.isEmpty()) {
-                onEnrichDetail(false)
+        if (deal != null && (!deal.detailFetched || deal.productItems.isEmpty())) {
+            onEnrichDetail(false)
+        }
+    }
+
+    LaunchedEffect(deal?.id, deal?.ocrStatus) {
+        if (deal != null && deal.hasPriceTagPhoto && deal.salePrice == null) {
+            val needsAutoOcr = when (deal.ocrStatusEnum) {
+                OcrStatus.NONE, OcrStatus.FAILED -> true
+                OcrStatus.PENDING -> !isOcrRunning
+                OcrStatus.SUCCESS, OcrStatus.NO_PRICE -> false
             }
-            if (deal.hasPriceTagPhoto && deal.salePrice == null && deal.ocrStatusEnum == OcrStatus.NONE) {
+            if (needsAutoOcr) {
                 onEnsurePriceTagOcr()
             }
         }
@@ -696,6 +705,7 @@ fun DealDetailScreen(
 
                             // OCR disclaimer + direct price-tag photo zoom button
                             if (deal.isSalePriceFromOcr || deal.hasPriceTagPhoto) {
+                                val isActivelyRunningOcr = deal.ocrStatusEnum == OcrStatus.PENDING && isOcrRunning
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                 if (deal.isSalePriceFromOcr) {
                                     Text(
@@ -704,7 +714,7 @@ fun DealDetailScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.testTag("detail_ocr_disclaimer"),
                                     )
-                                } else if (deal.ocrStatusEnum == OcrStatus.PENDING) {
+                                } else if (isActivelyRunningOcr) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -751,7 +761,7 @@ fun DealDetailScreen(
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(stringResource(R.string.action_view_price_tag))
                                         }
-                                        if (deal.salePrice == null && deal.ocrStatusEnum != OcrStatus.PENDING) {
+                                        if (deal.salePrice == null && !isActivelyRunningOcr) {
                                             OutlinedButton(
                                                 onClick = onRetryPriceTagOcr,
                                                 shape = RoundedCornerShape(12.dp),

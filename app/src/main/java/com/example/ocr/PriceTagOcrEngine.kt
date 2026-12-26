@@ -16,6 +16,15 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+interface PriceTagOcrRunner {
+    suspend fun recognizePriceTag(
+        imageUrl: String,
+        originalPriceHint: Int?,
+        itemCodeHint: String?,
+        refererUrl: String = "https://www.daybuy.tw/",
+    ): PriceTagOcrResult
+}
+
 /**
  * Strictly on-device ML Kit Chinese+Latin Text Recognition engine for warehouse price-tag photos.
  * - Images are downloaded directly from the original source and processed locally on-device.
@@ -29,7 +38,7 @@ class PriceTagOcrEngine(
         .followRedirects(true)
         .followSslRedirects(true)
         .build(),
-) {
+) : PriceTagOcrRunner {
 
     companion object {
         private const val TAG = "PriceTagOcrEngine"
@@ -42,11 +51,11 @@ class PriceTagOcrEngine(
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
 
-    suspend fun recognizePriceTag(
+    override suspend fun recognizePriceTag(
         imageUrl: String,
         originalPriceHint: Int?,
         itemCodeHint: String?,
-        refererUrl: String = "https://www.daybuy.tw/",
+        refererUrl: String,
     ): PriceTagOcrResult = withContext(Dispatchers.IO) {
         var bitmap: Bitmap? = null
         try {

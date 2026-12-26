@@ -1,8 +1,11 @@
 package com.example.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.example.ocr.OcrStatus
 import com.example.ocr.PriceTagOcrEngine
+import com.example.ocr.PriceTagOcrRunner
+import com.example.ocr.PriceTagTextParser
 import com.example.reminder.DealReminderScheduler
 import com.example.scraper.DayBuyScraper
 import com.example.scraper.DealTextExtractor
@@ -16,7 +19,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
@@ -27,11 +35,37 @@ class DealRepository(
     private val context: Context,
     private val dealDao: DealDao,
     private val scraper: DayBuyScraper = DayBuyScraper(),
-    private val ocrEngine: PriceTagOcrEngine = PriceTagOcrEngine(),
+    private val ocrEngine: PriceTagOcrRunner = PriceTagOcrEngine(),
+    private val ocrPrefs: SharedPreferences = context.getSharedPreferences(PREFS_OCR, Context.MODE_PRIVATE),
+    private val ocrParserVersion: Int = PriceTagTextParser.PARSER_VERSION,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val ocrBatchSize: Int = DEFAULT_OCR_BATCH_SIZE,
+    private val failedRetryBackoffMillis: Long = DEFAULT_FAILED_RETRY_BACKOFF_MILLIS,
+    private val maxFailedRetriesPerSession: Int = DEFAULT_MAX_FAILED_RETRIES_PER_SESSION,
 ) {
 
+    companion object {
+        const val PREFS_OCR = "deal_scout_ocr_prefs"
+        const val KEY_APPLIED_PARSER_VERSION = "applied_ocr_parser_version"
+        const val DEFAULT_OCR_BATCH_SIZE = 20
+        const val DEFAULT_FAILED_RETRY_BACKOFF_MILLIS = 60_000L
+        const val DEFAULT_MAX_FAILED_RETRIES_PER_SESSION = 2
+    }
+
+    private data class FailedOcrAttempt(
+        val attempts: Int,
+        val lastAttemptAtMillis: Long,
+    )
+
     private val inFlightOcrDealIds = ConcurrentHashMap.newKeySet<String>()
+    private val _inFlightOcrDealIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+    val inFlightOcrDealIdsFlow: StateFlow<Set<String>> = _inFlightOcrDealIdsFlow.asStateFlow()
+
+    private val failedAttemptsByKey = ConcurrentHashMap<String, FailedOcrAttempt>()
     private val ocrSemaphore = Semaphore(2)
+    private val parserUpgradeMutex = Mutex()
+    private val pendingRecoveryMutex = Mutex()
+    private val drainMutex = Mutex()
 
     val allDeals: Flow<List<DealEntity>> = dealDao.observeAllDeals()
 
@@ -58,22 +92,87 @@ class DealRepository(
     }
 
     /**
-     * Runs strictly on-device ML Kit OCR for deals that have a paired warehouse price-tag photo
-     * (`priceTagImageUrl`) without an explicit text sale price yet.
-     * - Checks local Room cache by imageUrl / itemCode first to avoid repeated OCR.
-     * - Bounded concurrency (2 workers) and catches all failures so the feed is never blocked.
+     * One-time invalidation when [ocrParserVersion] increases:
+     * Resets cached NO_PRICE records to NONE so they are re-evaluated with the new parser,
+     * while preserving all SUCCESS records untouched and leaving FAILED to the retry mechanism.
      */
-    suspend fun processPendingPriceTagOcr(maxCount: Int = 25) = withContext(Dispatchers.IO) {
-        val pending = dealDao.getDealsNeedingOcr(limit = maxCount)
-        if (pending.isEmpty()) return@withContext
-        coroutineScope {
-            pending.map { deal ->
-                async(Dispatchers.IO) {
-                    ocrSemaphore.withPermit {
-                        processSingleDealOcr(deal, forceReRun = false)
-                    }
+    suspend fun ensureOcrParserVersionMigrated(): Int = withContext(Dispatchers.IO) {
+        parserUpgradeMutex.withLock {
+            val appliedVersion = ocrPrefs.getInt(KEY_APPLIED_PARSER_VERSION, 1)
+            if (appliedVersion >= ocrParserVersion) {
+                return@withLock 0
+            }
+            val resetCount = dealDao.resetNoPriceOcrForParserUpgrade()
+            ocrPrefs.edit().putInt(KEY_APPLIED_PARSER_VERSION, ocrParserVersion).apply()
+            resetCount
+        }
+    }
+
+    /**
+     * Resets orphaned PENDING OCR statuses (e.g. left behind when the process was killed mid-OCR)
+     * back to NONE while strictly skipping deals currently in-flight in this session.
+     */
+    suspend fun recoverStalePendingOcr(): Int = withContext(Dispatchers.IO) {
+        pendingRecoveryMutex.withLock {
+            val pendingIds = dealDao.getPendingOcrDealIds()
+            if (pendingIds.isEmpty()) return@withLock 0
+            val staleIds = pendingIds.filterNot { it in inFlightOcrDealIds }
+            if (staleIds.isEmpty()) return@withLock 0
+            var totalReset = 0
+            staleIds.chunked(200).forEach { chunk ->
+                totalReset += dealDao.resetStalePendingOcr(chunk)
+            }
+            totalReset
+        }
+    }
+
+    /**
+     * Drains the full on-device ML Kit OCR queue in bounded batches until no unprocessed
+     * (`NONE` / image-changed) deals remain, then retries eligible `FAILED` deals with
+     * backoff and per-session attempt caps to prevent hot loops.
+     */
+    suspend fun processPendingPriceTagOcr(batchSize: Int = ocrBatchSize) = withContext(Dispatchers.IO) {
+        drainMutex.withLock {
+            val effectiveBatchSize = batchSize.coerceAtLeast(1)
+            ensureOcrParserVersionMigrated()
+            recoverStalePendingOcr()
+
+            // Phase 1: Drain ALL unprocessed (NONE / URL-changed) deals in stable priority order.
+            val attemptedUnprocessedIds = HashSet<String>()
+            while (true) {
+                val pending = dealDao.getDealsNeedingOcr(limit = effectiveBatchSize)
+                    .filterNot { it.id in attemptedUnprocessedIds || it.id in inFlightOcrDealIds }
+                if (pending.isEmpty()) break
+
+                pending.forEach { attemptedUnprocessedIds.add(it.id) }
+                coroutineScope {
+                    pending.map { deal ->
+                        async(Dispatchers.IO) {
+                            ocrSemaphore.withPermit {
+                                processSingleDealOcr(deal, forceReRun = false)
+                            }
+                        }
+                    }.awaitAll()
                 }
-            }.awaitAll()
+            }
+
+            // Phase 2: Retry eligible FAILED deals once per drain pass (respecting backoff & retry cap).
+            val now = clockMillis()
+            val eligibleFailed = dealDao.getFailedDealsNeedingOcr(limit = 500)
+                .filterNot { it.id in attemptedUnprocessedIds || it.id in inFlightOcrDealIds }
+                .filter { isFailedRetryEligible(it, now) }
+
+            for (chunk in eligibleFailed.chunked(effectiveBatchSize)) {
+                coroutineScope {
+                    chunk.map { deal ->
+                        async(Dispatchers.IO) {
+                            ocrSemaphore.withPermit {
+                                processSingleDealOcr(deal, forceReRun = false)
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
         }
     }
 
@@ -83,47 +182,80 @@ class DealRepository(
      */
     suspend fun ensureDealPriceTagOcr(dealId: String, forceReRun: Boolean = false): Boolean =
         withContext(Dispatchers.IO) {
+            ensureOcrParserVersionMigrated()
             val deal = dealDao.getDealById(dealId) ?: return@withContext false
+            if (!forceReRun && deal.ocrStatusEnum == OcrStatus.PENDING && deal.id !in inFlightOcrDealIds) {
+                dealDao.resetStalePendingOcr(listOf(deal.id))
+            }
+            val latestDeal = dealDao.getDealById(dealId) ?: return@withContext false
             ocrSemaphore.withPermit {
-                processSingleDealOcr(deal, forceReRun = forceReRun)
+                processSingleDealOcr(latestDeal, forceReRun = forceReRun)
             }
         }
+
+    private fun failedAttemptKey(dealId: String, tagUrl: String): String = "$dealId|$tagUrl"
+
+    private fun isFailedRetryEligible(deal: DealEntity, nowMillis: Long): Boolean {
+        val tagUrl = deal.priceTagImageUrl?.trim()?.takeIf { it.isNotBlank() } ?: return false
+        val record = failedAttemptsByKey[failedAttemptKey(deal.id, tagUrl)] ?: return true
+        if (record.attempts >= maxFailedRetriesPerSession) return false
+        return (nowMillis - record.lastAttemptAtMillis) >= failedRetryBackoffMillis
+    }
+
+    private fun publishInFlightSnapshot() {
+        _inFlightOcrDealIdsFlow.value = inFlightOcrDealIds.toSet()
+    }
 
     private suspend fun processSingleDealOcr(deal: DealEntity, forceReRun: Boolean): Boolean {
         val tagUrl = deal.priceTagImageUrl?.trim()?.takeIf { it.isNotBlank() } ?: return false
         if (!forceReRun && deal.salePrice != null) return true
-        if (!forceReRun && deal.ocrSourceImageUrl == tagUrl &&
-            deal.ocrStatusEnum in setOf(OcrStatus.SUCCESS, OcrStatus.NO_PRICE)
-        ) {
-            return deal.ocrSalePrice != null
+
+        val sameSourceImage = deal.ocrSourceImageUrl == tagUrl
+        if (!forceReRun && sameSourceImage) {
+            when (deal.ocrStatusEnum) {
+                OcrStatus.SUCCESS -> return deal.ocrSalePrice != null
+                OcrStatus.NO_PRICE -> return false
+                OcrStatus.FAILED -> {
+                    if (!isFailedRetryEligible(deal, clockMillis())) return false
+                }
+                OcrStatus.PENDING, OcrStatus.NONE -> Unit
+            }
+        }
+
+        val attemptKey = failedAttemptKey(deal.id, tagUrl)
+        if (forceReRun) {
+            failedAttemptsByKey.remove(attemptKey)
         }
 
         if (!inFlightOcrDealIds.add(deal.id)) return false
+        publishInFlightSnapshot()
         return try {
-            // Local cache lookup by itemCode+imageUrl or imageUrl before running ML Kit
+            // Cross-item local cache lookup: strictly ONLY shares SUCCESS results with a valid price.
             if (!forceReRun) {
                 val cached = deal.itemCode?.let { code ->
                     dealDao.findCachedOcrByItemCodeAndImage(code, tagUrl)
                 } ?: dealDao.findCachedOcrByImageUrl(tagUrl)
 
-                if (cached != null) {
+                if (cached != null && cached.ocrStatusEnum == OcrStatus.SUCCESS) {
                     val safeSale = cached.ocrSalePrice?.takeIf { candidateSale ->
                         deal.originalPrice == null || candidateSale < deal.originalPrice
                     }
-                    val safeDisc = cached.ocrDiscountAmount ?: if (deal.originalPrice != null && safeSale != null && deal.originalPrice > safeSale) {
-                        deal.originalPrice - safeSale
-                    } else {
-                        null
+                    if (safeSale != null) {
+                        val safeDisc = cached.ocrDiscountAmount ?: if (deal.originalPrice != null && deal.originalPrice > safeSale) {
+                            deal.originalPrice - safeSale
+                        } else {
+                            null
+                        }
+                        dealDao.updateOcrResult(
+                            id = deal.id,
+                            ocrSalePrice = safeSale,
+                            ocrDiscountAmount = safeDisc,
+                            ocrStatus = OcrStatus.SUCCESS.key,
+                            ocrSourceImageUrl = tagUrl,
+                        )
+                        failedAttemptsByKey.remove(attemptKey)
+                        return true
                     }
-                    val cachedStatus = if (safeSale != null) OcrStatus.SUCCESS.key else OcrStatus.NO_PRICE.key
-                    dealDao.updateOcrResult(
-                        id = deal.id,
-                        ocrSalePrice = safeSale,
-                        ocrDiscountAmount = safeDisc,
-                        ocrStatus = cachedStatus,
-                        ocrSourceImageUrl = tagUrl,
-                    )
-                    return safeSale != null
                 }
             }
 
@@ -149,6 +281,16 @@ class DealRepository(
                 ocrStatus = result.status.key,
                 ocrSourceImageUrl = tagUrl,
             )
+
+            if (result.status == OcrStatus.FAILED) {
+                val prev = failedAttemptsByKey[attemptKey]
+                failedAttemptsByKey[attemptKey] = FailedOcrAttempt(
+                    attempts = (prev?.attempts ?: 0) + 1,
+                    lastAttemptAtMillis = clockMillis(),
+                )
+            } else {
+                failedAttemptsByKey.remove(attemptKey)
+            }
             result.salePrice != null
         } catch (_: Throwable) {
             dealDao.updateOcrResult(
@@ -158,9 +300,15 @@ class DealRepository(
                 ocrStatus = OcrStatus.FAILED.key,
                 ocrSourceImageUrl = tagUrl,
             )
+            val prev = failedAttemptsByKey[attemptKey]
+            failedAttemptsByKey[attemptKey] = FailedOcrAttempt(
+                attempts = (prev?.attempts ?: 0) + 1,
+                lastAttemptAtMillis = clockMillis(),
+            )
             false
         } finally {
             inFlightOcrDealIds.remove(deal.id)
+            publishInFlightSnapshot()
         }
     }
 

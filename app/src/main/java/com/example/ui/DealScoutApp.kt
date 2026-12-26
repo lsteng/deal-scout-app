@@ -49,9 +49,36 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.data.DealEntity
+import com.example.export.WeeklyDateWindow
+import com.example.export.WeeklyDealExporter
+import com.example.export.WeeklyExportFormat
+import com.example.export.WeeklyExportPayload
 import com.example.ui.components.AddDealBottomSheet
 import com.example.ui.components.FullScreenImageViewerDialog
 import com.example.ui.components.ImageViewerRequest
@@ -107,14 +134,77 @@ fun DealScoutApp(
     initialDealId: String? = null,
     onConsumeInitialDealId: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val inFlightOcrDealIds by viewModel.inFlightOcrDealIds.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     var reminderTargetDeal by remember { mutableStateOf<DealEntity?>(null) }
     var showAddDealSheet by remember { mutableStateOf(false) }
     var imageViewerRequest by remember { mutableStateOf<ImageViewerRequest?>(null) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportDialogCount by remember { mutableStateOf(0) }
+    var exportDialogWindow by remember { mutableStateOf<WeeklyDateWindow?>(null) }
+    var pendingSavePayload by remember { mutableStateOf<WeeklyExportPayload?>(null) }
+
+    val writePayloadToUri: (Uri?) -> Unit = { uri ->
+        val payload = pendingSavePayload
+        pendingSavePayload = null
+        if (uri != null && payload != null) {
+            val saved = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { stream ->
+                    stream.write(payload.content.toByteArray(Charsets.UTF_8))
+                    stream.flush()
+                } ?: error("Cannot open output stream")
+            }.isSuccess
+            viewModel.emitMessage(
+                if (saved) {
+                    context.getString(R.string.export_save_success, payload.fileName)
+                } else {
+                    context.getString(R.string.export_save_failed)
+                }
+            )
+        }
+    }
+
+    val saveJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(WeeklyExportFormat.JSON.mimeType),
+        onResult = writePayloadToUri,
+    )
+    val saveMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(WeeklyExportFormat.MARKDOWN.mimeType),
+        onResult = writePayloadToUri,
+    )
+
+    val sharePayload: (WeeklyExportPayload) -> Unit = { payload ->
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, payload.fileName)
+            putExtra(Intent.EXTRA_TITLE, payload.fileName)
+            putExtra(Intent.EXTRA_TEXT, payload.content)
+        }
+        val launched = runCatching {
+            context.startActivity(
+                Intent.createChooser(shareIntent, context.getString(R.string.export_dialog_title))
+            )
+        }.isSuccess
+        if (!launched) {
+            viewModel.emitMessage(context.getString(R.string.export_save_failed))
+        }
+    }
+
+    val openExportWeekly: () -> Unit = {
+        val (count, window) = viewModel.currentWeeklyCountAndWindow()
+        if (count == 0) {
+            viewModel.emitMessage(context.getString(R.string.export_empty_message, window.weekRangeDisplay))
+        } else {
+            exportDialogCount = count
+            exportDialogWindow = window
+            showExportDialog = true
+        }
+    }
 
     val openPhotoViewer: (List<String>, Int, String) -> Unit = { images, initialIndex, title ->
         val cleanImages = images.map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -255,6 +345,7 @@ fun DealScoutApp(
                             onPhotoUnavailable = showPhotoUnavailableMessage,
                             onOpenWebCapture = { navigateTopLevel(ROUTE_BROWSER) },
                             onOpenAddDeal = { showAddDealSheet = true },
+                            onOpenExportWeekly = openExportWeekly,
                         )
                     }
 
@@ -329,6 +420,7 @@ fun DealScoutApp(
                             onPhotoUnavailable = showPhotoUnavailableMessage,
                             onEnsurePriceTagOcr = { viewModel.ensureDealPriceTagOcr(dealId) },
                             onRetryPriceTagOcr = { viewModel.retryDealPriceTagOcr(dealId) },
+                            isOcrRunning = dealId in inFlightOcrDealIds,
                         )
                     }
 
@@ -415,6 +507,158 @@ fun DealScoutApp(
             onDismiss = { imageViewerRequest = null },
         )
     }
+
+    if (showExportDialog) {
+        val window = exportDialogWindow ?: WeeklyDealExporter.currentTaipeiWeekWindow()
+        WeeklyExportDialog(
+            window = window,
+            itemCount = exportDialogCount,
+            onDismiss = { showExportDialog = false },
+            onSaveFile = { format ->
+                val payload = viewModel.buildWeeklyExport(format)
+                showExportDialog = false
+                if (payload == null) {
+                    viewModel.emitMessage(
+                        context.getString(R.string.export_empty_message, window.weekRangeDisplay)
+                    )
+                } else {
+                    pendingSavePayload = payload
+                    when (format) {
+                        WeeklyExportFormat.JSON -> saveJsonLauncher.launch(payload.fileName)
+                        WeeklyExportFormat.MARKDOWN -> saveMarkdownLauncher.launch(payload.fileName)
+                    }
+                }
+            },
+            onShare = { format ->
+                val payload = viewModel.buildWeeklyExport(format)
+                showExportDialog = false
+                if (payload == null) {
+                    viewModel.emitMessage(
+                        context.getString(R.string.export_empty_message, window.weekRangeDisplay)
+                    )
+                } else {
+                    sharePayload(payload)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun WeeklyExportDialog(
+    window: WeeklyDateWindow,
+    itemCount: Int,
+    onDismiss: () -> Unit,
+    onSaveFile: (WeeklyExportFormat) -> Unit,
+    onShare: (WeeklyExportFormat) -> Unit,
+) {
+    var selectedFormat by remember { mutableStateOf(WeeklyExportFormat.JSON) }
+    val previewFileName = WeeklyDealExporter.buildFileName(window, selectedFormat)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.export_dialog_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "本週（${window.weekRangeDisplay}，Asia/Taipei）共 $itemCount 件商品",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.export_format_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    WeeklyExportFormat.entries.forEach { format ->
+                        FilterChip(
+                            selected = selectedFormat == format,
+                            onClick = { selectedFormat = format },
+                            label = { Text(format.label) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("export_format_${format.extension}"),
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "檔名：$previewFileName",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "欄位：商品名、貨號、OCR 價格、期限、備註",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { onShare(selectedFormat) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("export_share_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.export_action_share))
+                }
+                Button(
+                    onClick = { onSaveFile(selectedFormat) },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("export_save_file_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.export_action_save_file))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("export_cancel_button"),
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        },
+    )
 }
 
 @Composable

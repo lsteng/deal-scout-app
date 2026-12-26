@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Clear
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WifiOff
@@ -38,6 +39,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -92,6 +94,7 @@ fun DealsFeedScreen(
     onPhotoUnavailable: (String) -> Unit,
     onOpenWebCapture: () -> Unit,
     onOpenAddDeal: () -> Unit,
+    onOpenExportWeekly: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
@@ -239,31 +242,62 @@ fun DealsFeedScreen(
                 }
             }
 
-            // 4. Source Filter Chips (Sightings vs Costco Deals vs Manual)
+            // 4. Source Filter Chips (Sightings vs Costco Deals vs Manual) + Export Weekly List
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val chips = listOf(
-                        SourceFilter.ALL to stringResource(R.string.source_all),
-                        SourceFilter.SIGHTINGS to stringResource(R.string.source_sightings),
-                        SourceFilter.COSTCO to stringResource(R.string.source_costco),
-                        SourceFilter.MANUAL to stringResource(R.string.source_manual),
-                    )
-                    chips.forEach { (filter, label) ->
-                        FilterChip(
-                            selected = uiState.sourceFilter == filter,
-                            onClick = { onSelectSourceFilter(filter) },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            ),
-                            modifier = Modifier.testTag("source_chip_${filter.name.lowercase()}"),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val chips = listOf(
+                            SourceFilter.ALL to stringResource(R.string.source_all),
+                            SourceFilter.SIGHTINGS to stringResource(R.string.source_sightings),
+                            SourceFilter.COSTCO to stringResource(R.string.source_costco),
+                            SourceFilter.MANUAL to stringResource(R.string.source_manual),
                         )
+                        chips.forEach { (filter, label) ->
+                            FilterChip(
+                                selected = uiState.sourceFilter == filter,
+                                onClick = { onSelectSourceFilter(filter) },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ),
+                                modifier = Modifier.testTag("source_chip_${filter.name.lowercase()}"),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FilledTonalButton(
+                            onClick = onOpenExportWeekly,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("export_weekly_list_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.action_export_weekly),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
             }

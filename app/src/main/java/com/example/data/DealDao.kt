@@ -66,7 +66,8 @@ interface DealDao {
         """
         SELECT * FROM deals
         WHERE ocrSourceImageUrl = :imageUrl
-          AND ocrStatus IN ('SUCCESS', 'NO_PRICE')
+          AND ocrStatus = 'SUCCESS'
+          AND ocrSalePrice IS NOT NULL
         LIMIT 1
         """
     )
@@ -77,7 +78,8 @@ interface DealDao {
         SELECT * FROM deals
         WHERE itemCode = :itemCode
           AND ocrSourceImageUrl = :imageUrl
-          AND ocrStatus IN ('SUCCESS', 'NO_PRICE')
+          AND ocrStatus = 'SUCCESS'
+          AND ocrSalePrice IS NOT NULL
         LIMIT 1
         """
     )
@@ -94,11 +96,51 @@ interface DealDao {
               OR ocrSourceImageUrl != priceTagImageUrl
               OR ocrStatus = 'NONE'
           )
-        ORDER BY publishedAtMillis DESC
+        ORDER BY publishedAtMillis DESC, fetchedAtMillis DESC, id ASC
         LIMIT :limit
         """
     )
-    suspend fun getDealsNeedingOcr(limit: Int = 30): List<DealEntity>
+    suspend fun getDealsNeedingOcr(limit: Int = 20): List<DealEntity>
+
+    @Query(
+        """
+        SELECT * FROM deals
+        WHERE priceTagImageUrl IS NOT NULL
+          AND priceTagImageUrl != ''
+          AND salePrice IS NULL
+          AND ocrSourceImageUrl = priceTagImageUrl
+          AND ocrStatus = 'FAILED'
+        ORDER BY publishedAtMillis DESC, fetchedAtMillis DESC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getFailedDealsNeedingOcr(limit: Int = 200): List<DealEntity>
+
+    @Query("SELECT id FROM deals WHERE ocrStatus = 'PENDING'")
+    suspend fun getPendingOcrDealIds(): List<String>
+
+    @Query(
+        """
+        UPDATE deals
+        SET ocrStatus = 'NONE',
+            ocrSourceImageUrl = NULL
+        WHERE id IN (:ids)
+          AND ocrStatus = 'PENDING'
+        """
+    )
+    suspend fun resetStalePendingOcr(ids: List<String>): Int
+
+    @Query(
+        """
+        UPDATE deals
+        SET ocrStatus = 'NONE',
+            ocrSalePrice = NULL,
+            ocrDiscountAmount = NULL,
+            ocrSourceImageUrl = NULL
+        WHERE ocrStatus = 'NO_PRICE'
+        """
+    )
+    suspend fun resetNoPriceOcrForParserUpgrade(): Int
 
     @Query("DELETE FROM deals WHERE id = :id")
     suspend fun deleteById(id: String)
